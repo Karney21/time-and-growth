@@ -42,6 +42,14 @@
     window.Globe.mount("side-globe", { size: 72, points: 150, radius: 26, interactive: false, orbits: false });
     A.updateBadges();
 
+    // offline app: register the service worker (secure origins only)
+    if ("serviceWorker" in navigator && location.protocol === "https:") {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    }
+
+    // personal accent color from Settings
+    if (window.Accents) window.Accents.apply();
+
     // scroll craft: top-right pop-out controller
     const craft = document.getElementById("scroll-craft");
     const up = document.getElementById("sc-up");
