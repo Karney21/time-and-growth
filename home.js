@@ -44,8 +44,8 @@
 
       parts.globe = '<div class="widget card"><div class="hero">' +
         '<div class="globe-wrap"><div class="globe-glow" aria-hidden="true"></div>' +
-        '<canvas id="globe-canvas" width="220" height="220" role="img" aria-label="Rotating globe - drag to spin"></canvas></div>' +
-        '<p class="globe-caption">Your world, in motion - drag to spin' + (A.state.focusCurrent ? " - focus active" : "") + "</p></div></div>";
+        '<canvas id="globe-canvas" width="220" height="220" role="img" aria-label="Animated atom - drag to spin"></canvas></div>' +
+        '<p class="globe-caption">Your world, in motion - element by element - drag to spin' + (A.state.focusCurrent ? " - focus active" : "") + "</p></div></div>";
 
       parts.stats = '<div class="widget card"><div class="stat-row">' +
         '<div class="stat"><span class="stat-num">' + open.length + '</span><span class="stat-label">open</span></div>' +
