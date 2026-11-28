@@ -1,11 +1,18 @@
-// sync.js — cross-device sync through the laptop's sync server, paired by key.
-// Rules: the key is the credential; auto mode pulls on load and pushes after saves;
-// manual Push/Pull always confirm before replacing anything.
+// sync.js — cross-device sync through the sync server, paired by key.
+// Hardened edition:
+// - End-to-end encryption: payloads are AES-256-GCM encrypted with a
+//   PBKDF2-derived key (150k iterations). The server only stores ciphertext.
+// - The sync key is the credential AND the encryption password. Minimum 12 chars.
+// - Rotate key / erase cloud copy / forget key on this device supported.
+// - Falls back to plaintext only on insecure origins (e.g. http LAN) where
+//   WebCrypto is unavailable — with a visible warning.
 
 (function () {
   const A = window.App;
   const PULL_ECHO_GUARD = 1500;
+  const PBKDF2_ITER = 150000;
   let lastPullAt = 0;
+  let lastPushedAt = 0;
   let pushTimer = null;
 
   function apiUrl(path) {
@@ -13,9 +20,49 @@
     return (base || "") + path;
   }
 
+  function e2eeAvailable() {
+    return !!(window.crypto && window.crypto.subtle && window.isSecureContext);
+  }
+
+  // ---------- crypto ----------
+  const b64enc = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+  const b64dec = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0));
+
+  async function deriveAesKey(syncKey) {
+    const enc = new TextEncoder();
+    const salt = await crypto.subtle.digest("SHA-256", enc.encode("tg-e2ee-v1:" + syncKey));
+    const base = await crypto.subtle.importKey("raw", enc.encode(syncKey), "PBKDF2", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey(
+      { name: "PBKDF2", salt: salt.slice(0, 16), iterations: PBKDF2_ITER, hash: "SHA-256" },
+      base,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"]
+    );
+  }
+
+  async function encryptState(syncKey, state) {
+    const aes = await deriveAesKey(syncKey);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aes, new TextEncoder().encode(JSON.stringify(state)));
+    return { v: 2, alg: "AES-GCM-256-PBKDF2-" + PBKDF2_ITER, iv: b64enc(iv), ct: b64enc(ct) };
+  }
+
+  async function decryptState(syncKey, envelope) {
+    const aes = await deriveAesKey(syncKey);
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: b64dec(envelope.iv) },
+      aes,
+      b64dec(envelope.ct)
+    );
+    return JSON.parse(new TextDecoder().decode(plain));
+  }
+
+  // ---------- transport ----------
   async function apiGet(key) {
     const res = await fetch(apiUrl("/api/sync?key=" + encodeURIComponent(key)), { cache: "no-store" });
     if (res.status === 404) return { empty: true };
+    if (res.status === 429) throw new Error("Rate limited — wait a minute");
     if (!res.ok) throw new Error("Server said " + res.status);
     return res.json();
   }
@@ -26,6 +73,7 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+    if (res.status === 429) throw new Error("Rate limited — wait a minute");
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
       throw new Error(j.error || "Server said " + res.status);
@@ -33,18 +81,27 @@
     return res.json();
   }
 
-  function stamp() {
-    A.state._updatedAt = Date.now();
+  async function apiDelete(key) {
+    const res = await fetch(apiUrl("/api/sync?key=" + encodeURIComponent(key)), { method: "DELETE" });
+    if (!res.ok) throw new Error("Server said " + res.status);
+    return res.json();
   }
 
-  // wrap App.save so every change schedules a push when auto-sync is on
+  async function apiMeta(key) {
+    const res = await fetch(apiUrl("/api/meta?key=" + encodeURIComponent(key)), { cache: "no-store" });
+    if (!res.ok) throw new Error("Server said " + res.status);
+    return res.json();
+  }
+
+  function stamp() { A.state._updatedAt = Date.now(); }
+
   const origSave = A.save.bind(A);
   A.save = function (...args) {
     stamp();
     const r = origSave(...args);
     if (A.state.prefs.syncAuto && A.state.prefs.syncKey && Date.now() - lastPullAt > PULL_ECHO_GUARD) {
       clearTimeout(pushTimer);
-      pushTimer = setTimeout(() => { push(true); }, 1500);
+      pushTimer = setTimeout(() => { push(true); }, 2500);
     }
     return r;
   };
@@ -55,7 +112,6 @@
       el.textContent = msg;
       el.style.color = isError ? "var(--red)" : "var(--muted)";
     }
-    console.log("[sync] " + msg);
   }
 
   async function push(silent) {
@@ -63,11 +119,23 @@
     if (!key) { if (!silent) status("Set a sync key first.", true); return; }
     try {
       stamp();
-      await apiPost(key, A.state);
-      status(silent ? "Synced (push) " + new Date().toLocaleTimeString() : "Pushed to the server.");
+      if (A.state._updatedAt <= lastPushedAt) return; // nothing changed since last push
+      const payload = e2eeAvailable()
+        ? await encryptState(key, A.state)
+        : cloneForPlaintext(A.state);
+      await apiPost(key, payload);
+      lastPushedAt = A.state._updatedAt;
+      status(silent ? "Synced (push) " + new Date().toLocaleTimeString() : "Pushed (" + (e2eeAvailable() ? "encrypted" : "PLAINTEXT — insecure connection") + ").");
     } catch (e) {
       status("Push failed: " + e.message, true);
     }
+  }
+
+  function cloneForPlaintext(state) {
+    // explicit legacy fallback for insecure origins
+    const copy = JSON.parse(JSON.stringify(state));
+    copy.__insecure = true;
+    return copy;
   }
 
   async function pull(silent, auto) {
@@ -76,29 +144,38 @@
     try {
       const remote = await apiGet(key);
       if (remote.empty) {
-        if (!silent) {
-          if (confirm("No data on the server for this key yet. Push this device's data to it?")) await push(true);
-        }
+        if (!silent && confirm("No cloud data for this key yet. Push this device's data to the cloud?")) await push(true);
         return;
       }
       const remoteAt = remote._updatedAt || 0;
       const localAt = A.state._updatedAt || 0;
+
+      let incoming = null;
+      if (remote.v === 2 && remote.ct) {
+        incoming = await decryptState(key, remote);
+      } else if (remote.version === 3) {
+        incoming = remote; // legacy plaintext payload (pre-hardening or insecure-origin push)
+      } else {
+        throw new Error("Unrecognized cloud payload");
+      }
+
       if (remoteAt > localAt) {
-        const apply = auto || silent || confirm("The server has newer data than this device (" + new Date(remoteAt).toLocaleString() + ").\nReplace what is on this device with the server copy?");
+        const apply = auto || silent || confirm(
+          "The cloud has newer data than this device (" + new Date(remoteAt).toLocaleString() + ").\nReplace this device's data with the cloud copy?"
+        );
         if (!apply) { status("Pull cancelled — local data kept."); return; }
-        // apply remote, preserving device-only prefs? keep it simple: full replace + keep theme of this device
         const theme = A.state.prefs.theme;
         const sidebarCollapsed = A.state.prefs.sidebarCollapsed;
-        A.state = remote;
+        A.state = incoming;
         A.state.prefs.theme = theme;
         A.state.prefs.sidebarCollapsed = sidebarCollapsed;
         A.state._updatedAt = remoteAt;
         lastPullAt = Date.now();
         origSave();
-        A.toast("Synced from server — " + (A.state.tasks ? A.state.tasks.length : 0) + " tasks.");
+        A.toast("Synced from cloud — " + (A.state.tasks ? A.state.tasks.length : 0) + " tasks.");
         if (A.currentView) A.nav(A.currentView);
       } else if (remoteAt < localAt && !silent) {
-        if (confirm("This device has newer data than the server. Push it up?")) await push(true);
+        if (confirm("This device has newer data than the cloud. Push it up?")) await push(true);
       } else {
         status(silent ? "Already up to date." : "Already up to date.");
       }
@@ -107,75 +184,161 @@
     }
   }
 
-  // -------- Settings card --------
+  // ---------- settings card ----------
   function card() {
     const p = A.state.prefs;
-    const connected = !!p.syncKey;
+    const secure = e2eeAvailable();
     return '<div class="card"><h2 class="sec-title">Sync between devices</h2>' +
-      '<p class="muted">Laptop server: <code>' + A.esc(p.syncUrl || "(same as this page)") + "</code>. The sync key is your credential — anyone with it can read and change your tasks. Keep it private.</p>" +
+      '<p class="muted">' + (secure
+        ? "End-to-end encrypted: the server stores ciphertext it cannot read. Your sync key is both the credential and the encryption password."
+        : '<strong style="color:var(--yellow)">This connection is insecure (http). Sync will fall back to plaintext.</strong> Use the https site (e.g. the GitHub Pages address) for encrypted sync.') + "</p>" +
       '<div class="field-row">' +
-      '<div class="field grow"><label for="sync-key">Sync key</label>' +
-      '<input id="sync-key" type="text" class="form-input" maxlength="64" placeholder="e.g. sun-guitar-8f2k91" value="' + A.esc(p.syncKey || "") + '"></div>' +
+      '<div class="field grow"><label for="sync-key">Sync key (min 12 chars — treat it like a password)</label>' +
+      '<input id="sync-key" type="text" class="form-input" maxlength="64" autocomplete="off" spellcheck="false" value="' + A.esc(p.syncKey || "") + '"></div>' +
       '<button class="mini-btn" data-action="sync-gen" style="margin-top:18px">Generate</button></div>' +
-      '<div class="field-row"><div class="field grow"><label for="sync-url">Server address (leave empty when opening the site from the laptop itself)</label>' +
-      '<input id="sync-url" type="text" class="form-input" placeholder="https://your-tunnel-url.trycloudflare.com" value="' + A.esc(p.syncUrl || "") + '"></div></div>' +
-      '<div class="set-row"><span>Auto-sync (pull on open, push after every change)</span>' +
+      '<div class="field-row"><div class="field grow"><label for="sync-url">Server address (leave empty on the laptop itself)</label>' +
+      '<input id="sync-url" type="text" class="form-input" placeholder="https://tg-sync....workers.dev" value="' + A.esc(p.syncUrl || "") + '"></div></div>' +
+      '<div class="set-row"><span>Auto-sync (pull on open, push after changes)</span>' +
       '<button class="mini-btn' + (p.syncAuto ? " on-mini" : "") + '" data-action="sync-auto" aria-pressed="' + !!p.syncAuto + '">' + (p.syncAuto ? "On" : "Off") + "</button></div>" +
+      '<div class="set-row"><span>Remember key on this device</span>' +
+      '<button class="mini-btn' + (p.syncRemember === false ? "" : " on-mini") + '" data-action="sync-remember" aria-pressed="' + (p.syncRemember !== false) + '">' + (p.syncRemember === false ? "No" : "Yes") + "</button></div>" +
       '<div class="form-actions"><button class="btn btn-blue" data-action="sync-connect">Connect</button>' +
       '<button class="btn btn-ghost" data-action="sync-pull">Pull now</button>' +
-      '<button class="btn btn-ghost" data-action="sync-push">Push now</button></div>' +
-      '<p class="muted tiny" id="sync-status">' + (connected ? "Key set. Press Connect to test." : "No key yet.") + "</p></div>";
+      '<button class="btn btn-ghost" data-action="sync-push">Push now</button>' +
+      '<button class="btn btn-ghost" data-action="sync-rotate">Rotate key</button>' +
+      '<button class="btn btn-ghost danger" data-action="sync-erase">Erase cloud copy</button></div>' +
+      '<p class="muted tiny" id="sync-status">' + (p.syncKey ? "Key set on this device." : "No key yet.") + "</p>" +
+      '<p class="muted tiny" id="sync-meta"></p></div>';
   }
 
   function genKey() {
-    const words = ["sun", "moon", "guitar", "hoop", "bamboo", "river", "spark", "cedar", "comet", "pixel", "mango", "tiger"];
+    const words = ["sun", "moon", "guitar", "hoop", "bamboo", "river", "spark", "cedar", "comet", "pixel", "mango", "tiger", "ember", "quartz", "willow", "onyx"];
     const w = () => words[Math.floor(Math.random() * words.length)];
-    return w() + "-" + w() + "-" + Math.random().toString(36).slice(2, 8);
+    let tail = "";
+    for (let i = 0; i < 2; i++) tail += Math.floor(Math.random() * 36).toString(36);
+    return w() + "-" + w() + "-" + w() + "-" + tail;
+  }
+
+  async function showMeta() {
+    const el = A.$("sync-meta");
+    if (!el) return;
+    try {
+      const j = await apiMeta(A.state.prefs.syncKey);
+      if (j.meta) {
+        el.textContent = "Last cloud activity: " + new Date(j.meta.seen).toLocaleString() + " - device " + j.meta.device + ".";
+      } else {
+        el.textContent = "No cloud activity recorded for this key yet.";
+      }
+    } catch (e) { /* silent */ }
   }
 
   document.addEventListener("click", async (e) => {
-    const b = e.target.closest('[data-action="sync-connect"],[data-action="sync-pull"],[data-action="sync-push"],[data-action="sync-gen"],[data-action="sync-auto"]');
+    const b = e.target.closest('[data-action="sync-connect"],[data-action="sync-pull"],[data-action="sync-push"],[data-action="sync-gen"],[data-action="sync-auto"],[data-action="sync-rotate"],[data-action="sync-erase"],[data-action="sync-remember"]');
     if (!b) return;
     const act = b.dataset.action;
+
     if (act === "sync-gen") { A.$("sync-key").value = genKey(); return; }
     if (act === "sync-auto") {
       A.state.prefs.syncAuto = !A.state.prefs.syncAuto;
       A.save();
-      A.toast("Auto-sync " + (A.state.prefs.syncAuto ? "on — pulls on open, pushes after changes." : "off."));
+      A.toast("Auto-sync " + (A.state.prefs.syncAuto ? "on." : "off."));
+      A.nav("settings");
+      return;
+    }
+    if (act === "sync-remember") {
+      A.state.prefs.syncRemember = A.state.prefs.syncRemember === false ? true : false;
+      A.save();
+      A.toast(A.state.prefs.syncRemember === false
+        ? "Key will be forgotten when you close the browser."
+        : "Key stays remembered on this device.");
       A.nav("settings");
       return;
     }
     if (act === "sync-connect") {
       const key = (A.$("sync-key").value || "").trim();
       const url = (A.$("sync-url").value || "").trim();
-      if (!/^[A-Za-z0-9-]{6,64}$/.test(key)) { status("Key must be 6-64 characters (letters, numbers, dashes).", true); return; }
+      if (!/^[A-Za-z0-9-]{12,64}$/.test(key)) {
+        status("Key must be 12-64 characters (letters, numbers, dashes). Use Generate.", true);
+        return;
+      }
       A.state.prefs.syncKey = key;
       A.state.prefs.syncUrl = url;
       A.save();
       try {
         const res = await fetch(apiUrl("/api/ping"));
         const j = await res.json();
-        if (j.ok) { status("Connected to the server. Use Pull/Push, or turn on Auto-sync."); }
-        else status("Ping odd — check the server.", true);
+        if (j.ok) {
+          status("Connected. Payloads will be " + (e2eeAvailable() ? "end-to-end encrypted." : "PLAINTEXT (insecure origin)."));
+          showMeta();
+        } else status("Ping odd — check the server.", true);
       } catch (err) {
-        status("Could not reach the server: " + err.message + " — check the address and that the laptop server is running.", true);
+        status("Could not reach the server: " + err.message, true);
+      }
+      return;
+    }
+    if (act === "sync-pull") { pull(false, false); return; }
+    if (act === "sync-push") { push(false); return; }
+
+    if (act === "sync-rotate") {
+      const oldKey = A.state.prefs.syncKey;
+      if (!oldKey) { status("Connect first — nothing to rotate.", true); return; }
+      if (!confirm("Rotate to a brand-new key?\n\nData moves to the new key, the old key (and its cloud copy) is erased. Other devices must be updated with the new key.")) return;
+      const newKey = genKey();
+      try {
+        stamp();
+        const payload = e2eeAvailable() ? await encryptState(newKey, A.state) : cloneForPlaintext(A.state);
+        await apiPost(newKey, payload);
+        await apiDelete(oldKey);
+        A.state.prefs.syncKey = newKey;
+        lastPushedAt = A.state._updatedAt;
+        A.save();
+        status("Key rotated. Update other devices with the new key: " + newKey);
+        A.toast("Key rotated. Copy the new key from the key field for your other devices.");
+        if (A.$("sync-key")) A.$("sync-key").value = newKey;
+        showMeta();
+      } catch (err) {
+        status("Rotation failed: " + err.message + " — old key still valid.", true);
+      }
+      return;
+    }
+
+    if (act === "sync-erase") {
+      if (b.dataset.confirm !== "1") {
+        b.dataset.confirm = "1";
+        b.textContent = "Confirm erase";
+        setTimeout(() => { if (A.$("sync-erase")) { b.dataset.confirm = ""; b.textContent = "Erase cloud copy"; } }, 4000);
+        return;
+      }
+      try {
+        await apiDelete(A.state.prefs.syncKey);
+        lastPushedAt = 0;
+        status("Cloud copy erased. Local data untouched.");
+        A.toast("Cloud copy erased. Next Auto-sync push will recreate it.");
+      } catch (err) {
+        status("Erase failed: " + err.message, true);
       }
     }
-    else if (act === "sync-pull") pull(false, false);
-    else if (act === "sync-push") push(false);
   });
 
   document.addEventListener("change", (e) => {
-    if (e.target.id === "sync-key") { A.state.prefs.syncKey = e.target.value.trim(); A.save(); }
+    if (e.target.id === "sync-key") {
+      const v = e.target.value.trim();
+      if (v && v.length < 12) status("Key too short (min 12) — it would be weak.", true);
+      else if (v) status("Key looks acceptable. Press Connect.", false);
+    }
     if (e.target.id === "sync-url") { A.state.prefs.syncUrl = e.target.value.trim(); A.save(); }
   });
 
   // auto-sync on load
   window.addEventListener("DOMContentLoaded", () => {
+    if (A.state.prefs.syncRemember === false) {
+      A.state.prefs.syncKey = "";
+      origSave();
+    }
     if (A.state.prefs.syncAuto && A.state.prefs.syncKey) {
       setTimeout(() => pull(true, true), 800);
     }
   });
 
-  window.Sync = { card };
+  window.Sync = { card, showMeta };
 })();
