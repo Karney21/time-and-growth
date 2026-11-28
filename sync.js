@@ -20,6 +20,25 @@
     return (base ? base : "") + (path.startsWith("/") ? path : "/" + path);
   }
 
+  // The cloud server shipped with the app (sync-config.json). Used as a fallback
+  // when this device has no explicit Server address, so a pairing code created
+  // on the cloud is still redeemable from a device that opened the site locally.
+  let cachedDefaultServer = null;
+  async function defaultServer() {
+    if (cachedDefaultServer !== null) return cachedDefaultServer;
+    cachedDefaultServer = "";
+    try {
+      const res = await fetch("sync-config.json", { cache: "no-store" });
+      if (res.ok) {
+        const j = await res.json();
+        if (j && typeof j.defaultServer === "string" && /^https?:\/\//i.test(j.defaultServer)) {
+          cachedDefaultServer = j.defaultServer.trim().replace(/\/+$/, "");
+        }
+      }
+    } catch (e) { /* offline or file missing — empty fallback */ }
+    return cachedDefaultServer;
+  }
+
   function e2eeAvailable() {
     return !!(window.crypto && window.crypto.subtle && window.isSecureContext);
   }
@@ -328,25 +347,44 @@
       // Cloudflare KV is eventually consistent: the trusted device's write can
       // take up to ~60s to reach the edge that serves this read. Retry through
       // the propagation window instead of failing on the first miss.
-      let res = null;
-      for (let attempt = 1; attempt <= 4; attempt++) {
-        st.textContent = attempt === 1 ? "Checking the code..." : "Checking again (attempt " + attempt + " of 4) — the cloud can take up to a minute to propagate...";
-        st.style.color = "var(--muted)";
-        res = await fetch(apiUrl("/api/pair?code=" + encodeURIComponent(code)), { cache: "no-store" });
-        if (res.status === 404 || res.status === 429) {
-          if (attempt === 4) break;
-          await new Promise((r) => setTimeout(r, 2000));
-          continue;
+      // The code lives on the server the OTHER device posts to — which this
+      // device cannot know — so try every plausible server in turn: this
+      // device's configured one, the app's default cloud, then this origin.
+      const bases = [];
+      const addBase = (b) => {
+        b = (b || "").trim().replace(/\/+$/, "");
+        if (b && /^https?:\/\//i.test(b) && !bases.includes(b)) bases.push(b);
+      };
+      addBase(A.state.prefs.syncUrl);
+      addBase(await defaultServer());
+      addBase(location.origin);
+
+      let grant = null;
+      for (let bi = 0; bi < bases.length && !grant; bi++) {
+        for (let attempt = 1; attempt <= 4; attempt++) {
+          st.textContent = "Checking the code (server " + (bi + 1) + " of " + bases.length + ", try " + attempt + ")..." + (attempt > 1 ? " The cloud can take up to a minute to propagate." : "");
+          st.style.color = "var(--muted)";
+          let res;
+          try {
+            res = await fetch(bases[bi] + "/api/pair?code=" + encodeURIComponent(code), { cache: "no-store" });
+          } catch (err) {
+            break; // server unreachable — try the next one
+          }
+          if (res.status === 404 || res.status === 429) {
+            if (attempt === 4) break;
+            await new Promise((r) => setTimeout(r, 2000));
+            continue;
+          }
+          if (res.ok) grant = await jsonOrExplain(res);
+          else throw new Error("Server said " + res.status);
+          break;
         }
-        break;
       }
-      if (res.status === 404) {
+      if (!grant) {
         st.textContent = "Still not found. If the countdown on the other device is still running, either a letter was mistyped or the code was regenerated — ask for a fresh code and try again.";
         st.style.color = "var(--red)";
         return;
       }
-      if (!res.ok) throw new Error("Server said " + res.status);
-      const grant = await jsonOrExplain(res);
       if (!/^[A-Za-z0-9-]{12,64}$/.test(grant.key || "")) throw new Error("Server returned an invalid key");
 
       A.state.prefs.syncKey = grant.key;
