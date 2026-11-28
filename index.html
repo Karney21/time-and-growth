@@ -6,8 +6,11 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.workers.dev http://192.168.18.59:8080 http://localhost:8080; form-action 'none'; base-uri 'self'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0b1020">
   <title>Time &amp; Growth</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="styles2.css">
 </head>
@@ -32,6 +35,7 @@
           <button class="nav-item" data-view="calendar"><span class="nav-ico"></span><span class="nav-txt">Calendar</span><span class="badge" data-badge="calendar"></span></button>
           <button class="nav-item" data-view="routines"><span class="nav-ico"></span><span class="nav-txt">Routines</span><span class="badge" data-badge="routines"></span></button>
           <button class="nav-item" data-view="projects"><span class="nav-ico"></span><span class="nav-txt">Projects &amp; Goals</span><span class="badge" data-badge="projects"></span></button>
+          <button class="nav-item" data-view="grades"><span class="nav-ico"></span><span class="nav-txt">Grades</span><span class="badge" data-badge="grades"></span></button>
         </div>
         <div class="nav-group">
           <p class="nav-group-label">Productivity</p>
@@ -50,6 +54,8 @@
           <button class="nav-item" data-view="profile"><span class="nav-ico"></span><span class="nav-txt">Profile</span><span class="badge" data-badge="profile"></span></button>
         </div>
       </nav>
+
+      <div id="sync-pill" class="sync-pill" hidden><span class="sync-dot" aria-hidden="true"></span><span id="sync-pill-txt"></span></div>
 
       <button id="collapse-btn" class="collapse-btn" aria-label="Collapse sidebar">
         <span class="nav-ico" data-ico="collapse"></span><span class="nav-txt">Collapse</span>
