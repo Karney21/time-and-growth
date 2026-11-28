@@ -59,6 +59,7 @@ const ICONS = {
   arrow: (s) => svgWrap('<circle cx="12" cy="12" r="9"/><path d="M8 12h8M13 8l4 4-4 4"/>', s),
   sound: (s) => svgWrap('<path d="M4 9v6h4l5 5V4L8 9H4z"/><path d="M16 9a4 4 0 0 1 0 6"/>', s),
   target: (s) => svgWrap('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/>', s),
+  grades: (s) => svgWrap('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3h6v3H9z"/><path d="M9 12l2 2 4-4.5"/><path d="M9 17h6"/>', s),
 };
 
 // Floating background symbol shapes (stroke-only, drawn via currentColor)
