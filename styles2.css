@@ -769,3 +769,28 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
 @media (max-width: 560px) {
   .home-top { grid-template-columns: 1fr; }
 }
+
+/* sync pill (sidebar) */
+.sync-pill { display: flex; align-items: center; gap: 7px; margin: 10px 14px 0; padding: 6px 10px; border-radius: 999px; font-size: 0.72rem; color: var(--muted); background: var(--bg); border: 1px solid var(--border); white-space: nowrap; overflow: hidden; }
+.sync-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 6px var(--green); flex-shrink: 0; }
+.sync-pill[data-state="off"] .sync-dot { background: var(--red); box-shadow: 0 0 6px var(--red); }
+body.sidebar-collapsed .sync-pill { justify-content: center; padding: 6px; }
+body.sidebar-collapsed #sync-pill-txt { display: none; }
+
+/* accent picker */
+.accent-row { display: flex; gap: 8px; }
+.accent-dot { width: 22px; height: 22px; border-radius: 50%; border: none; cursor: pointer; flex-shrink: 0; }
+.accent-dot.on { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--blue); }
+
+/* grades */
+.grade-sub { display: flex; flex-direction: column; gap: 8px; }
+.grade-head { display: flex; align-items: center; gap: 10px; }
+.grade-cur { margin-left: auto; font-weight: 800; font-size: 1.15rem; }
+.grade-bar { height: 8px; border-radius: 99px; background: var(--bg); overflow: hidden; }
+.grade-bar-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--blue), var(--purple)); }
+.grade-items { display: grid; gap: 4px; }
+.grade-row { display: grid; grid-template-columns: 1fr auto auto auto; gap: 10px; align-items: center; font-size: 0.8rem; }
+.grade-row span:nth-child(2), .grade-row span:nth-child(3) { color: var(--muted); font-variant-numeric: tabular-nums; }
+.grade-need { margin: 0; font-size: 0.78rem; color: var(--muted); }
+.grade-need strong { color: var(--foreground); }
+.grade-add { border-top: 1px dashed var(--border); padding-top: 10px; margin-top: 4px; }
