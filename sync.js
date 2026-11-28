@@ -14,6 +14,7 @@
   let lastPullAt = 0;
   let lastPushedAt = 0;
   let pushTimer = null;
+  let lastRemoteWasEncrypted = false; // set once the cloud is known to hold an encrypted copy
 
   // ---------- per-item merge ----------
   // Devices MERGE instead of replacing whole states: items are combined by id,
@@ -265,6 +266,12 @@
   async function push(silent) {
     const key = A.state.prefs.syncKey;
     if (!key) { if (!silent) status("Set a sync key first.", true); return; }
+    if (!e2eeAvailable() && lastRemoteWasEncrypted) {
+      // This device can only send plaintext; the cloud holds an encrypted
+      // copy from another device. Overwriting it would destroy that data.
+      if (!silent) status("This device is on http and cannot encrypt. Pushing would overwrite your encrypted cloud data - use the https site (GitHub Pages address) on this device instead.", true);
+      return;
+    }
     try {
       stamp();
       if (A.state._updatedAt <= lastPushedAt) return; // nothing changed since last push
@@ -298,6 +305,17 @@
       }
       let incoming = null;
       if (remote.v === 2 && remote.ct) {
+        // The cloud copy is encrypted. A device on an insecure origin (http,
+        // e.g. the LAN address) has no WebCrypto and can never decrypt it -
+        // say so plainly instead of failing with a cryptic error.
+        if (!e2eeAvailable()) {
+          lastRemoteWasEncrypted = true;
+          const msg = "This device is on http and cannot decrypt your synced data. Open the https site (GitHub Pages address) here and sign in.";
+          status(msg, true);
+          if (!pull.httpWarned) { pull.httpWarned = true; A.toast(msg); }
+          return;
+        }
+        lastRemoteWasEncrypted = true;
         incoming = await decryptState(key, remote);
       } else if (remote.version === 3) {
         incoming = remote; // legacy plaintext payload (pre-hardening or insecure-origin push)
@@ -360,7 +378,7 @@
     return '<div class="card"><h2 class="sec-title">Sync between devices</h2>' +
       '<p class="muted">' + (secure
         ? "End-to-end encrypted: the server stores ciphertext it cannot read. Your sync key is both the credential and the encryption password."
-        : '<strong style="color:var(--yellow)">This connection is insecure (http). Sync will fall back to plaintext.</strong> Use the https site (e.g. the GitHub Pages address) for encrypted sync.') + "</p>" +
+        : '<strong style="color:var(--yellow)">This site was opened over http, so this device cannot encrypt or decrypt. Other devices that use the https site store encrypted data this device can never read. Open the https site (the GitHub Pages address) on this device, sign in, and sync will work.</strong>') + "</p>" +
       '<div class="field-row">' +
       '<div class="field grow"><label for="sync-key">Sync key (min 12 chars — treat it like a password)</label>' +
       '<input id="sync-key" type="text" class="form-input" maxlength="64" autocomplete="off" spellcheck="false" value="' + A.esc(p.syncKey || "") + '"></div>' +
