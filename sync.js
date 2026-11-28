@@ -299,6 +299,9 @@
     const code = genPairCode();
     try {
       await apiPostPair(code, key, A.state.prefs.syncUrl || location.origin);
+      // The code shares the sign-in; make sure it shares the data too — push
+      // this device's session now so the cloud copy exists before redemption.
+      await push(true);
       A.$("pair-show").hidden = false;
       A.$("pair-claim").hidden = true;
       A.$("pair-code-value").textContent = code;
@@ -387,15 +390,25 @@
       }
       if (!/^[A-Za-z0-9-]{12,64}$/.test(grant.key || "")) throw new Error("Server returned an invalid key");
 
+      const hadKey = !!A.state.prefs.syncKey;
       A.state.prefs.syncKey = grant.key;
       if (grant.url) A.state.prefs.syncUrl = grant.url;
       A.state.prefs.syncRemember = true;
       A.save();
+      if (!hadKey) {
+        // The save above stamped this device "now", which would make the cloud
+        // copy look older than it is and the pull would never apply. Mark the
+        // local copy ageless so the inherited session is trusted instead.
+        A.state._updatedAt = 0;
+        origSave();
+      }
       st.textContent = "Signed in — pulling your data...";
       st.style.color = "var(--muted)";
       A.toast("Signed in via pairing code.");
       A.nav("settings");
-      setTimeout(() => pull(true, true), 400);
+      // not silent: if the cloud has no data for this key yet, ask whether to
+      // push this device's copy instead of failing quietly
+      setTimeout(() => pull(false, true), 400);
     } catch (e) {
       st.textContent = "Pairing failed: " + e.message;
       st.style.color = "var(--red)";
