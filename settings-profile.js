@@ -5,6 +5,26 @@
 
   const TIMEZONES = ["Asia/Jakarta", "Asia/Singapore", "Asia/Shanghai", "Asia/Tokyo", "Asia/Dubai", "Europe/London", "Europe/Berlin", "Europe/Moscow", "America/New_York", "America/Chicago", "America/Los_Angeles", "Australia/Sydney", "UTC"];
 
+  // Accent presets: base hues + translucent soft variants for the tints.
+  const ACCENTS = {
+    default: null,
+    teal:   { blue: "#14b8a6", purple: "#0ea5a0", blueSoft: "#14b8a63d", purpleSoft: "#0ea5a03d" },
+    ocean:  { blue: "#3b82f6", purple: "#22d3ee", blueSoft: "#3b82f63d", purpleSoft: "#22d3ee3d" },
+    rose:   { blue: "#ff5c8a", purple: "#b47bff", blueSoft: "#ff5c8a3d", purpleSoft: "#b47bff3d" },
+    sunset: { blue: "#ff7a45", purple: "#ff3d81", blueSoft: "#ff7a453d", purpleSoft: "#ff3d813d" },
+  };
+  window.Accents = {
+    apply() {
+      const a = ACCENTS[A.state.prefs.accent] || null;
+      const s = document.documentElement.style;
+      if (!a) { ["--blue", "--purple", "--blue-soft", "--purple-soft"].forEach((v) => s.removeProperty(v)); return; }
+      s.setProperty("--blue", a.blue);
+      s.setProperty("--purple", a.purple);
+      s.setProperty("--blue-soft", a.blueSoft);
+      s.setProperty("--purple-soft", a.purpleSoft);
+    },
+  };
+
   A.register("settings", {
     title: "Settings",
     icon: ICONS.settings,
@@ -18,6 +38,12 @@
         '<button class="seg-btn' + (p.theme === "dark" ? " on" : "") + '" data-action="set-theme" data-v="dark">Dark</button>' +
         '<button class="seg-btn' + (p.theme === "light" ? " on" : "") + '" data-action="set-theme" data-v="light">Light</button></div></div>' +
         '<div class="set-row"><span>Sidebar</span><button class="mini-btn" data-action="set-sidebar">' + (p.sidebarCollapsed ? "Expanded" : "Collapsible - click to collapse") + "</button></div>" +
+        '<div class="set-row"><span>Accent color</span><div class="accent-row">' +
+        Object.keys(ACCENTS).map((k) => {
+          const a = ACCENTS[k];
+          const bg = a ? "background:linear-gradient(135deg," + a.blue + "," + a.purple + ")" : "background:linear-gradient(135deg,#3b6cff,#a855f7)";
+          return '<button class="accent-dot' + ((p.accent || "default") === k ? " on" : "") + '" data-action="set-accent" data-v="' + k + '" style="' + bg + '" aria-label="Accent: ' + k + '" title="' + k + '"></button>';
+        }).join("") + "</div></div>" +
         "</div>" +
         '<div class="card"><h2 class="sec-title">Time</h2>' +
         '<div class="set-row"><label for="set-tz">Timezone (display only; stored times never shift)</label></div>' +
@@ -61,7 +87,7 @@
   }
 
   document.addEventListener("click", (e) => {
-    const b = e.target.closest('[data-action="set-theme"],[data-action="set-tf"],[data-action="set-sidebar"],[data-action="set-notif"],[data-action="set-quiet"],[data-action="set-export"],[data-action="set-clear"]');
+    const b = e.target.closest('[data-action="set-theme"],[data-action="set-tf"],[data-action="set-sidebar"],[data-action="set-notif"],[data-action="set-quiet"],[data-action="set-export"],[data-action="set-clear"],[data-action="set-accent"]');
     if (!b) return;
     const act = b.dataset.action;
     const p = A.state.prefs;
@@ -69,6 +95,11 @@
       p.theme = b.dataset.v;
       document.documentElement.classList.toggle("dark", p.theme === "dark");
       A.$("theme-toggle").innerHTML = p.theme === "dark" ? ICONS.sun() : ICONS.moon();
+      A.save(); A.nav("settings");
+    }
+    else if (act === "set-accent") {
+      p.accent = b.dataset.v;
+      if (window.Accents) window.Accents.apply();
       A.save(); A.nav("settings");
     }
     else if (act === "set-tf") { p.timeFormat = b.dataset.v; A.save(); A.nav("settings"); }
