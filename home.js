@@ -47,7 +47,7 @@
         '<canvas id="globe-canvas" width="220" height="220" role="img" aria-label="Animated atom - drag to spin"></canvas></div>' +
         '<p class="globe-caption">Your world, in motion - element by element - drag to spin' + (A.state.focusCurrent ? " - focus active" : "") + "</p></div></div>";
 
-      parts.stats = '<div class="widget card"><div class="stat-row">' +
+      parts.stats = '<div class="widget card stat-card"><div class="stat-row">' +
         '<div class="stat"><span class="stat-num">' + open.length + '</span><span class="stat-label">open</span></div>' +
         '<div class="stat"><span class="stat-num c-green">' + doneToday.length + '</span><span class="stat-label">done today</span></div>' +
         '<div class="stat"><span class="stat-num c-blue">' + dueToday.length + '</span><span class="stat-label">due today</span></div>' +
@@ -55,10 +55,10 @@
         "</div></div>";
 
       const pick = [...open].sort((a, b) => A.taskRank(a) - A.taskRank(b))[0];
-      parts.next = '<div class="widget card"><p class="next-label">Up next</p>' +
+      parts.next = '<div class="widget card next-wide"><div class="next-copy"><p class="next-label">Up next</p>' +
         '<p class="next-title">' + (pick ? A.esc(pick.title) : "Nothing on the list. Free time is allowed.") + "</p>" +
         '<p class="next-meta">' + (pick ? A.catIcon(pick.category) + " " + A.esc(A.catOf(pick.category).label) +
-          (pick.estimate ? " - ~" + pick.estimate + " min" : "") + (pick.due ? " - " + A.dueLabel(pick) : "") : "") + "</p>" +
+          (pick.estimate ? " - ~" + pick.estimate + " min" : "") + (pick.due ? " - " + A.dueLabel(pick) : "") : "") + "</p></div>" +
         (pick ? '<button class="btn btn-blue" data-action="focus-suggested" data-id="' + pick.id + '">Start focus on this</button>' : "") + "</div>";
 
       const todays = A.state.events.filter((e) => e.date === t)
@@ -116,11 +116,31 @@
         ins.map((i) => "<li>" + i + "</li>").join("") + "</ul>" +
         '<p class="muted tiny">Computed from your real data - nothing invented.</p></div>';
 
+      // Fixed, neatly packed zones: top row (atom, stats, today), full-width
+      // up-next, then a 60/40 two-column lower area. Visibility from Customize
+      // is respected; reorder applies within each zone.
+      const idx = {};
+      ws.forEach((w, i) => { idx[w.id] = i; });
+      const isVis = (id) => { const w = ws.find((x) => x.id === id); return w && w.visible; };
+      const zone = (ids) => ids.filter(isVis).sort((a, b) => idx[a] - idx[b]);
+      const top = zone(["globe", "stats", "timeline"]);
+      const nxt = zone(["next"]);
+      const colL = zone(["routines", "projects"]);
+      const colR = zone(["focus", "insights"]);
+      let homeBody = "";
+      if (top.length) homeBody += '<div class="home-top">' + top.map((id) => parts[id]).join("") + "</div>";
+      if (nxt.length) homeBody += '<div class="home-next">' + nxt.map((id) => parts[id]).join("") + "</div>";
+      if (colL.length || colR.length) {
+        homeBody += '<div class="home-cols">' +
+          (colL.length ? '<div class="home-col">' + colL.map((id) => parts[id]).join("") + "</div>" : "") +
+          (colR.length ? '<div class="home-col">' + colR.map((id) => parts[id]).join("") + "</div>" : "") +
+          "</div>";
+      }
+
       root.innerHTML = '<div class="view-head"><div><h1 class="view-title">' + A.esc(greeting()) + "</h1>" +
         '<p class="view-sub">' + A.esc(dateLine) + ' - <span id="home-clock"></span></p></div>' +
         '<button class="btn btn-ghost" data-action="toggle-customize">Customize</button></div>' +
-        '<div class="widget-grid">' +
-        ws.filter((w) => w.visible).map((w) => parts[w.id] || "").join("") + "</div>" +
+        homeBody +
         '<div class="card" id="customize-panel" hidden><h2 class="sec-title">Dashboard widgets</h2>' +
         '<p class="muted">Reorder and show/hide. Layout applies instantly.</p>' +
         ws.map((w, i) =>
