@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Time &amp; Growth</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles2.css">
+</head>
+<body>
+  <div id="float-layer" aria-hidden="true"></div>
+
+  <div class="shell">
+    <aside id="sidebar" class="sidebar" aria-label="Main navigation">
+      <div class="side-brand">
+        <span class="side-globe" aria-hidden="true"><canvas id="side-globe" width="72" height="72"></canvas></span>
+        <div class="side-brand-text">
+          <h1>Time &amp; Growth</h1>
+          <p class="tagline">Your world, in motion</p>
+        </div>
+      </div>
+
+      <nav class="side-nav">
+        <div class="nav-group">
+          <p class="nav-group-label">Workspace</p>
+          <button class="nav-item active" data-view="home"><span class="nav-ico"></span><span class="nav-txt">Home</span><span class="badge" data-badge="home"></span></button>
+          <button class="nav-item" data-view="tasks"><span class="nav-ico"></span><span class="nav-txt">My Tasks</span><span class="badge" data-badge="tasks"></span><span class="badge danger" data-badge="tasks-overdue"></span></button>
+          <button class="nav-item" data-view="calendar"><span class="nav-ico"></span><span class="nav-txt">Calendar</span><span class="badge" data-badge="calendar"></span></button>
+          <button class="nav-item" data-view="routines"><span class="nav-ico"></span><span class="nav-txt">Routines</span><span class="badge" data-badge="routines"></span></button>
+          <button class="nav-item" data-view="projects"><span class="nav-ico"></span><span class="nav-txt">Projects &amp; Goals</span><span class="badge" data-badge="projects"></span></button>
+        </div>
+        <div class="nav-group">
+          <p class="nav-group-label">Productivity</p>
+          <button class="nav-item" data-view="focus"><span class="nav-ico"></span><span class="nav-txt">Focus Mode</span><span class="badge live" data-badge="focus"></span></button>
+          <button class="nav-item" data-view="analytics"><span class="nav-ico"></span><span class="nav-txt">Analytics</span><span class="badge" data-badge="analytics"></span></button>
+          <button class="nav-item" data-view="review"><span class="nav-ico"></span><span class="nav-txt">Weekly Review</span><span class="badge" data-badge="review"></span></button>
+        </div>
+        <div class="nav-group">
+          <p class="nav-group-label">Intelligence</p>
+          <button class="nav-item" data-view="assistant"><span class="nav-ico"></span><span class="nav-txt">AI Assistant</span><span class="badge" data-badge="assistant"></span></button>
+          <button class="nav-item" data-view="planner"><span class="nav-ico"></span><span class="nav-txt">Smart Planner</span><span class="badge" data-badge="planner"></span></button>
+        </div>
+        <div class="nav-group">
+          <p class="nav-group-label">Preferences</p>
+          <button class="nav-item" data-view="settings"><span class="nav-ico"></span><span class="nav-txt">Settings</span><span class="badge" data-badge="settings"></span></button>
+          <button class="nav-item" data-view="profile"><span class="nav-ico"></span><span class="nav-txt">Profile</span><span class="badge" data-badge="profile"></span></button>
+        </div>
+      </nav>
+
+      <button id="collapse-btn" class="collapse-btn" aria-label="Collapse sidebar">
+        <span class="nav-ico" data-ico="collapse"></span><span class="nav-txt">Collapse</span>
+      </button>
+    </aside>
+
+    <div class="scroll-craft collapsed" id="scroll-craft">
+      <div class="sc-body" id="sc-body" role="navigation" aria-label="Scroll controls">
+        <button class="sc-btn" id="sc-up" aria-label="Scroll to top"></button>
+        <div class="sc-track" aria-hidden="true"><div class="sc-fill" id="sc-fill"></div></div>
+        <button class="sc-btn" id="sc-down" aria-label="Scroll down"></button>
+      </div>
+      <button class="sc-toggle" id="sc-toggle" aria-label="Pop out scroll controls" aria-expanded="false"></button>
+    </div>
+
+    <div class="main-col">
+      <header class="topbar">
+        <button id="menu-btn" class="icon-btn only-mobile" aria-label="Open menu">
+          <span data-ico="menu"></span>
+        </button>
+        <div class="clock-wrap" aria-hidden="true">
+          <span class="clock" id="clock"></span>
+        </div>
+        <div class="top-actions">
+          <button id="palette-btn" class="icon-btn" aria-label="Search and commands (Ctrl+K)">
+            <span data-ico="search"></span>
+          </button>
+          <button id="bell-btn" class="icon-btn" aria-label="Notifications">
+            <span data-ico="bell"></span><span class="badge danger" data-badge="bell"></span>
+          </button>
+          <button id="theme-toggle" class="icon-btn" aria-label="Toggle dark mode"></button>
+        </div>
+      </header>
+
+      <main id="view-root" class="view-root" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <div id="notif-panel" class="notif-panel card" hidden>
+    <div class="meter-head"><strong>Notifications</strong></div>
+    <div id="notif-list"></div>
+  </div>
+
+  <div id="palette" class="palette-overlay" hidden>
+    <div class="palette card" role="dialog" aria-label="Command palette">
+      <div class="palette-row">
+        <span class="pal-ico" data-ico="search"></span>
+        <input id="palette-input" type="text" placeholder="Search sections, add a task, run a command..." aria-label="Search and commands">
+        <button id="palette-close" class="icon-btn" aria-label="Close">
+          <span data-ico="x"></span>
+        </button>
+      </div>
+      <div id="palette-list" class="palette-list"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script defer src="icons.js"></script>
+  <script defer src="globe.js"></script>
+  <script defer src="app.js"></script>
+  <script defer src="home.js"></script>
+  <script defer src="tasks.js"></script>
+  <script defer src="calendar.js"></script>
+  <script defer src="routines-projects.js"></script>
+  <script defer src="focus-analytics.js"></script>
+  <script defer src="assistant-planner.js"></script>
+  <script defer src="settings-profile.js"></script>
+  <script defer src="sync.js"></script>
+  <script defer src="boot.js"></script>
+</body>
+</html>
