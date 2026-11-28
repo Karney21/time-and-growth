@@ -15,6 +15,108 @@
   let lastPushedAt = 0;
   let pushTimer = null;
 
+  // ---------- per-item merge ----------
+  // Devices MERGE instead of replacing whole states: items are combined by id,
+  // the newest edit wins, and deletions win via tombstones. Neither device can
+  // clobber the other, and tasks created on different devices both survive.
+  const TRACKED = ["tasks", "events", "routines", "projects", "goals", "focusSessions", "reviews"];
+  const TOMBSTONE_TTL = 45 * 24 * 60 * 60 * 1000;
+  const itemTs = (it) => (it && (it.updatedAt || it.createdAt)) || 0;
+  let lastSavedSnapshot = null;
+
+  function snapshotOf(state) {
+    const snap = {};
+    for (const c of TRACKED) {
+      const m = {};
+      const arr = state[c];
+      if (Array.isArray(arr)) for (const it of arr) if (it && it.id) m[it.id] = JSON.stringify(it);
+      snap[c] = m;
+    }
+    return snap;
+  }
+
+  // Runs just before every save: compares the state against the last saved
+  // snapshot and stamps what changed — per-item updatedAt for edits and adds,
+  // tombstones for removals — so the merge on the other device knows what
+  // happened without the whole state being overwritten.
+  function reconcileFromSnapshot() {
+    if (!lastSavedSnapshot) return;
+    const now = Date.now();
+    if (!A.state.tombstones || typeof A.state.tombstones !== "object") A.state.tombstones = {};
+    const tb = A.state.tombstones;
+    for (const c of TRACKED) {
+      const arr = A.state[c];
+      const cur = {};
+      if (Array.isArray(arr)) for (const it of arr) if (it && it.id) cur[it.id] = it;
+      const prev = lastSavedSnapshot[c] || {};
+      for (const id in prev) {
+        if (!cur[id]) {
+          if (!tb[c] || typeof tb[c] !== "object") tb[c] = {};
+          if (!tb[c][id] || tb[c][id] < now) tb[c][id] = now;
+        }
+      }
+      for (const id in cur) {
+        const it = cur[id];
+        const before = prev[id];
+        if (before === undefined) { if (!it.updatedAt) it.updatedAt = it.createdAt || now; }
+        else if (before !== JSON.stringify(it)) it.updatedAt = now;
+      }
+    }
+    for (const c in tb) {
+      const m = tb[c];
+      if (!m || typeof m !== "object") { delete tb[c]; continue; }
+      for (const id in m) if (!m[id] || now - m[id] > TOMBSTONE_TTL) delete m[id];
+      if (!Object.keys(m).length) delete tb[c];
+    }
+  }
+
+  const mergeableColl = (arr) => Array.isArray(arr) && arr.every((it) => it && typeof it === "object" && it.id);
+
+  function mergeStates(local, remote) {
+    const out = A.clone(local);
+    const counts = { added: 0, updated: 0, removed: 0 };
+    let changed = false;
+    const now = Date.now();
+    const tbOut = {};
+    for (const c of TRACKED) {
+      const L = Array.isArray(local[c]) ? local[c] : [];
+      const R = Array.isArray(remote[c]) ? remote[c] : [];
+      if (!mergeableColl(L) || !mergeableColl(R)) { out[c] = A.clone(L); continue; }
+      const t = {};
+      const addTb = (src) => {
+        const m = src && src.tombstones && src.tombstones[c];
+        if (m && typeof m === "object") for (const id in m) t[id] = Math.max(t[id] || 0, m[id]);
+      };
+      addTb(local); addTb(remote);
+      const map = {};
+      for (const it of L) map[it.id] = { l: it, r: null };
+      for (const it of R) { if (map[it.id]) map[it.id].r = it; else map[it.id] = { l: null, r: it }; }
+      const items = [];
+      for (const id in map) {
+        const e = map[id];
+        const winner = !e.l ? e.r : (!e.r ? e.l : (itemTs(e.r) > itemTs(e.l) ? e.r : e.l));
+        if (t[id] && t[id] >= itemTs(winner)) {
+          if (e.l) counts.removed++;
+          changed = true;
+          t[id] = Math.max(t[id], now);
+          continue;
+        }
+        if (!e.l) { counts.added++; changed = true; }
+        else if (e.r && JSON.stringify(e.l) !== JSON.stringify(e.r)) { counts.updated++; changed = true; }
+        items.push(A.clone(winner));
+      }
+      out[c] = items;
+      if (Object.keys(t).length) tbOut[c] = t;
+    }
+    out.tombstones = tbOut;
+    // single-value fields adopt the cloud copy only when this device has none
+    if ((!local.notes || !String(local.notes).trim()) && remote.notes) out.notes = remote.notes;
+    if ((!local.profile || !local.profile.name) && remote.profile && remote.profile.name) out.profile = A.clone(remote.profile);
+    return { state: out, counts, changed };
+  }
+
+  lastSavedSnapshot = snapshotOf(A.state);
+
   function apiUrl(path) {
     const base = (A.state.prefs.syncUrl || "").trim().replace(/\/+$/, "");
     return (base ? base : "") + (path.startsWith("/") ? path : "/" + path);
@@ -135,8 +237,10 @@
 
   const origSave = A.save.bind(A);
   A.save = function (...args) {
+    reconcileFromSnapshot();
     stamp();
     const r = origSave(...args);
+    lastSavedSnapshot = snapshotOf(A.state);
     if (A.state.prefs.syncAuto && A.state.prefs.syncKey && Date.now() - lastPullAt > PULL_ECHO_GUARD) {
       clearTimeout(pushTimer);
       pushTimer = setTimeout(() => { push(true); }, 2500);
@@ -185,9 +289,6 @@
         if (!silent && confirm("No cloud data for this key yet. Push this device's data to the cloud?")) await push(true);
         return;
       }
-      const remoteAt = remote._updatedAt || 0;
-      const localAt = A.state._updatedAt || 0;
-
       let incoming = null;
       if (remote.v === 2 && remote.ct) {
         incoming = await decryptState(key, remote);
@@ -197,26 +298,29 @@
         throw new Error("Unrecognized cloud payload");
       }
 
-      if (remoteAt > localAt) {
-        const apply = auto || silent || confirm(
-          "The cloud has newer data than this device (" + new Date(remoteAt).toLocaleString() + ").\nReplace this device's data with the cloud copy?"
-        );
-        if (!apply) { status("Pull cancelled — local data kept."); return; }
-        const theme = A.state.prefs.theme;
-        const sidebarCollapsed = A.state.prefs.sidebarCollapsed;
-        A.state = incoming;
-        A.state.prefs.theme = theme;
-        A.state.prefs.sidebarCollapsed = sidebarCollapsed;
-        A.state._updatedAt = remoteAt;
-        lastPullAt = Date.now();
-        origSave();
-        A.toast("Synced from cloud — " + (A.state.tasks ? A.state.tasks.length : 0) + " tasks.");
-        if (A.currentView) A.nav(A.currentView);
-      } else if (remoteAt < localAt && !silent) {
-        if (confirm("This device has newer data than the cloud. Push it up?")) await push(true);
-      } else {
-        status(silent ? "Already up to date." : "Already up to date.");
+      // Merge, don't replace: items combine by id, newest edit wins, deletions
+      // win via tombstones. Edits made on either device survive the sync.
+      const m = mergeStates(A.state, incoming);
+      if (!m.changed) {
+        status("Already up to date.");
+        return;
       }
+      A.state = m.state;
+      A.state._updatedAt = Date.now();
+      lastPullAt = Date.now();
+      lastSavedSnapshot = snapshotOf(A.state);
+      origSave();
+      const bits = [];
+      if (m.counts.added) bits.push("+" + m.counts.added);
+      if (m.counts.updated) bits.push("~" + m.counts.updated);
+      if (m.counts.removed) bits.push("-" + m.counts.removed);
+      const summary = "Synced: " + (bits.length ? bits.join(", ") + " item(s)" : "up to date") + ".";
+      A.toast(summary);
+      status(summary);
+      const ae = document.activeElement;
+      const editing = ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA");
+      if (A.currentView && !editing) A.nav(A.currentView);
+      push(true); // share the merged result so both sides converge
     } catch (e) {
       status("Pull failed: " + e.message, true);
     }
@@ -521,15 +625,17 @@
     if (e.target.id === "sync-url") { A.state.prefs.syncUrl = e.target.value.trim(); A.save(); }
   });
 
-  // auto-sync on load
+  // auto-sync on load + every 45s so changes flow between devices without a reload
   window.addEventListener("DOMContentLoaded", () => {
     if (A.state.prefs.syncRemember === false) {
       A.state.prefs.syncKey = "";
       origSave();
     }
-    if (A.state.prefs.syncAuto && A.state.prefs.syncKey) {
-      setTimeout(() => pull(true, true), 800);
-    }
+    const autoPull = () => {
+      if (A.state.prefs.syncAuto && A.state.prefs.syncKey) pull(true, true);
+    };
+    setTimeout(autoPull, 800);
+    setInterval(autoPull, 45000);
   });
 
   window.Sync = { card, showMeta };
