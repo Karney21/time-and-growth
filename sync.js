@@ -17,11 +17,26 @@
 
   function apiUrl(path) {
     const base = (A.state.prefs.syncUrl || "").trim().replace(/\/+$/, "");
-    return (base || "") + path;
+    return (base ? base : "") + (path.startsWith("/") ? path : "/" + path);
   }
 
   function e2eeAvailable() {
     return !!(window.crypto && window.crypto.subtle && window.isSecureContext);
+  }
+
+  // Parses a response as JSON, translating the classic "HTML instead of JSON"
+  // failure (wrong Server address — e.g. pasting the site URL instead of the
+  // worker URL) into a message a human can act on.
+  async function jsonOrExplain(res) {
+    const text = await res.text();
+    try {
+      return JSON.parse(text);
+    } catch (e) {
+      if (text.trim().startsWith("<")) {
+        throw new Error("That address returned a web page, not the sync API. Set 'Server address' to the workers.dev URL (it ends in .workers.dev), not the site address.");
+      }
+      throw new Error("Server answered with something unexpected: " + text.slice(0, 80));
+    }
   }
 
   // ---------- crypto ----------
@@ -61,10 +76,14 @@
   // ---------- transport ----------
   async function apiGet(key) {
     const res = await fetch(apiUrl("/api/sync?key=" + encodeURIComponent(key)), { cache: "no-store" });
-    if (res.status === 404) return { empty: true };
+    if (res.status === 404) {
+      const text = await res.text();
+      if (text.trim().startsWith("<")) throw new Error("Wrong Server address — that is a website, not the sync API (use the .workers.dev URL).");
+      return { empty: true };
+    }
     if (res.status === 429) throw new Error("Rate limited — wait a minute");
     if (!res.ok) throw new Error("Server said " + res.status);
-    return res.json();
+    return jsonOrExplain(res);
   }
 
   async function apiPost(key, payload) {
@@ -78,19 +97,19 @@
       const j = await res.json().catch(() => ({}));
       throw new Error(j.error || "Server said " + res.status);
     }
-    return res.json();
+    return jsonOrExplain(res);
   }
 
   async function apiDelete(key) {
     const res = await fetch(apiUrl("/api/sync?key=" + encodeURIComponent(key)), { method: "DELETE" });
     if (!res.ok) throw new Error("Server said " + res.status);
-    return res.json();
+    return jsonOrExplain(res);
   }
 
   async function apiMeta(key) {
     const res = await fetch(apiUrl("/api/meta?key=" + encodeURIComponent(key)), { cache: "no-store" });
     if (!res.ok) throw new Error("Server said " + res.status);
-    return res.json();
+    return jsonOrExplain(res);
   }
 
   function stamp() { A.state._updatedAt = Date.now(); }
