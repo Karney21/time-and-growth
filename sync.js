@@ -19,7 +19,7 @@
   // Devices MERGE instead of replacing whole states: items are combined by id,
   // the newest edit wins, and deletions win via tombstones. Neither device can
   // clobber the other, and tasks created on different devices both survive.
-  const TRACKED = ["tasks", "events", "routines", "projects", "goals", "focusSessions", "reviews"];
+  const TRACKED = ["tasks", "events", "routines", "projects", "goals", "focusSessions", "reviews", "grades"];
   const TOMBSTONE_TTL = 45 * 24 * 60 * 60 * 1000;
   const itemTs = (it) => (it && (it.updatedAt || it.createdAt)) || 0;
   let lastSavedSnapshot = null;
@@ -103,7 +103,13 @@
         }
         if (!e.l) { counts.added++; changed = true; }
         else if (e.r && JSON.stringify(e.l) !== JSON.stringify(e.r)) { counts.updated++; changed = true; }
-        items.push(A.clone(winner));
+        const win = A.clone(winner);
+        // same task edited on two devices: keep both sides' subtasks
+        if (e.l && e.r && win.subtasks && e.l.subtasks && e.r.subtasks) {
+          const seen = new Set(e.l.subtasks.map((x) => x && x.id).filter(Boolean));
+          e.r.subtasks.forEach((x) => { if (x && x.id && !seen.has(x.id)) win.subtasks.push(A.clone(x)); });
+        }
+        items.push(win);
       }
       out[c] = items;
       if (Object.keys(t).length) tbOut[c] = t;
@@ -267,6 +273,7 @@
         : cloneForPlaintext(A.state);
       await apiPost(key, payload);
       lastPushedAt = A.state._updatedAt;
+      refreshPill();
       status(silent ? "Synced (push) " + new Date().toLocaleTimeString() : "Pushed (" + (e2eeAvailable() ? "encrypted" : "PLAINTEXT — insecure connection") + ").");
     } catch (e) {
       status("Push failed: " + e.message, true);
@@ -325,6 +332,26 @@
       status("Pull failed: " + e.message, true);
     }
   }
+
+  // ---------- sidebar sync pill ----------
+  function setPill(txt, state) {
+    const p = A.$("sync-pill");
+    if (!p) return;
+    p.hidden = !txt;
+    p.dataset.state = state || "ok";
+    const t = A.$("sync-pill-txt");
+    if (t && txt) t.textContent = txt;
+  }
+  function refreshPill() {
+    const key = A.state.prefs.syncKey;
+    if (!key) { setPill(null); return; }
+    fetch(apiUrl("/api/meta?key=" + encodeURIComponent(key)), { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((j) => setPill("Synced " + new Date(j.updatedAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), "ok"))
+      .catch(() => setPill("Offline", "off"));
+  }
+  setInterval(refreshPill, 60000);
+  window.addEventListener("DOMContentLoaded", () => setTimeout(refreshPill, 1600));
 
   // ---------- settings card ----------
   function card() {
