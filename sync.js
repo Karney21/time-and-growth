@@ -325,14 +325,28 @@
       return;
     }
     try {
-      const res = await fetch(apiUrl("/api/pair?code=" + encodeURIComponent(code)), { cache: "no-store" });
+      // Cloudflare KV is eventually consistent: the trusted device's write can
+      // take up to ~60s to reach the edge that serves this read. Retry through
+      // the propagation window instead of failing on the first miss.
+      let res = null;
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        st.textContent = attempt === 1 ? "Checking the code..." : "Checking again (attempt " + attempt + " of 4) — the cloud can take up to a minute to propagate...";
+        st.style.color = "var(--muted)";
+        res = await fetch(apiUrl("/api/pair?code=" + encodeURIComponent(code)), { cache: "no-store" });
+        if (res.status === 404 || res.status === 429) {
+          if (attempt === 4) break;
+          await new Promise((r) => setTimeout(r, 2000));
+          continue;
+        }
+        break;
+      }
       if (res.status === 404) {
-        st.textContent = "Invalid or expired code. Ask the signed-in device for a fresh one.";
+        st.textContent = "Still not found. If the countdown on the other device is still running, either a letter was mistyped or the code was regenerated — ask for a fresh code and try again.";
         st.style.color = "var(--red)";
         return;
       }
       if (!res.ok) throw new Error("Server said " + res.status);
-      const grant = await res.json();
+      const grant = await jsonOrExplain(res);
       if (!/^[A-Za-z0-9-]{12,64}$/.test(grant.key || "")) throw new Error("Server returned an invalid key");
 
       A.state.prefs.syncKey = grant.key;
