@@ -208,7 +208,20 @@
       '<button class="btn btn-ghost" data-action="sync-rotate">Rotate key</button>' +
       '<button class="btn btn-ghost danger" data-action="sync-erase">Erase cloud copy</button></div>' +
       '<p class="muted tiny" id="sync-status">' + (p.syncKey ? "Key set on this device." : "No key yet.") + "</p>" +
-      '<p class="muted tiny" id="sync-meta"></p></div>';
+      '<p class="muted tiny" id="sync-meta"></p>' +
+      '<div class="pairing"><h3 class="sec-title">Sign in on another device with a code</h3>' +
+      '<p class="muted tiny">No typing long keys. This device creates a short code; the other device enters it and inherits this session — key, server, everything.</p>' +
+      '<div class="pair-zone">' +
+      '<button class="btn btn-ghost" data-action="pair-create">This device is already signed in — create a code</button>' +
+      '<div id="pair-show" hidden><div class="pair-code" id="pair-code-value">------</div>' +
+      '<p class="muted tiny" id="pair-countdown">Single use, expires in 10:00.</p></div>' +
+      '<button class="btn btn-ghost" data-action="pair-open">New device — sign in with a code</button>' +
+      '<div id="pair-claim" hidden><div class="field-row"><div class="field grow">' +
+      '<label for="pair-input">Pairing code</label>' +
+      '<input id="pair-input" type="text" class="form-input" maxlength="8" placeholder="e.g. K7PX2M" autocomplete="off" spellcheck="false" style="text-transform:uppercase"></div>' +
+      '<button class="btn btn-blue" data-action="pair-claim" style="margin-top:18px">Sign in</button></div>' +
+      '<p class="muted tiny" id="pair-status"></p></div>' +
+      "</div></div></div>";
   }
 
   function genKey() {
@@ -232,10 +245,105 @@
     } catch (e) { /* silent */ }
   }
 
+  // ---------- pairing (sign in on a new device with a short code) ----------
+  const PAIR_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no I, L, O, 0, 1
+  let pairCountdown = null;
+
+  function genPairCode() {
+    let c = "";
+    for (let i = 0; i < 6; i++) c += PAIR_CHARS[Math.floor(Math.random() * PAIR_CHARS.length)];
+    return c;
+  }
+
+  async function createPairing() {
+    const key = A.state.prefs.syncKey;
+    if (!key) { status("Connect this device first — it must hold the session to share.", true); return; }
+    const code = genPairCode();
+    try {
+      await apiPostPair(code, key, A.state.prefs.syncUrl || location.origin);
+      A.$("pair-show").hidden = false;
+      A.$("pair-claim").hidden = true;
+      A.$("pair-code-value").textContent = code;
+      let left = 600;
+      clearInterval(pairCountdown);
+      const cd = () => {
+        left--;
+        if (left <= 0) {
+          clearInterval(pairCountdown);
+          A.$("pair-show").hidden = true;
+          return;
+        }
+        A.$("pair-countdown").textContent = "Single use, expires in " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") + ".";
+      };
+      cd();
+      pairCountdown = setInterval(cd, 1000);
+      A.toast("Pairing code live for 10 minutes. Enter it on the other device.");
+    } catch (e) {
+      status("Pairing failed: " + e.message, true);
+    }
+  }
+
+  async function apiPostPair(code, key, url) {
+    const res = await fetch(apiUrl("/api/pair"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, key, url }),
+    });
+    if (res.status === 429) throw new Error("Rate limited — wait a minute");
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      throw new Error(j.error || "Server said " + res.status);
+    }
+    return res.json();
+  }
+
+  async function claimPairing() {
+    const code = (A.$("pair-input").value || "").trim().toUpperCase();
+    const st = A.$("pair-status");
+    if (!/^[A-HJ-NP-Z2-9]{6,8}$/.test(code)) {
+      st.textContent = "That does not look like a pairing code (6-8 letters/digits).";
+      st.style.color = "var(--red)";
+      return;
+    }
+    try {
+      const res = await fetch(apiUrl("/api/pair?code=" + encodeURIComponent(code)), { cache: "no-store" });
+      if (res.status === 404) {
+        st.textContent = "Invalid or expired code. Ask the signed-in device for a fresh one.";
+        st.style.color = "var(--red)";
+        return;
+      }
+      if (!res.ok) throw new Error("Server said " + res.status);
+      const grant = await res.json();
+      if (!/^[A-Za-z0-9-]{12,64}$/.test(grant.key || "")) throw new Error("Server returned an invalid key");
+
+      A.state.prefs.syncKey = grant.key;
+      if (grant.url) A.state.prefs.syncUrl = grant.url;
+      A.state.prefs.syncRemember = true;
+      A.save();
+      st.textContent = "Signed in — pulling your data...";
+      st.style.color = "var(--muted)";
+      A.toast("Signed in via pairing code.");
+      A.nav("settings");
+      setTimeout(() => pull(true, true), 400);
+    } catch (e) {
+      st.textContent = "Pairing failed: " + e.message;
+      st.style.color = "var(--red)";
+    }
+  }
+
   document.addEventListener("click", async (e) => {
-    const b = e.target.closest('[data-action="sync-connect"],[data-action="sync-pull"],[data-action="sync-push"],[data-action="sync-gen"],[data-action="sync-auto"],[data-action="sync-rotate"],[data-action="sync-erase"],[data-action="sync-remember"]');
+    const b = e.target.closest('[data-action="pair-create"],[data-action="pair-open"],[data-action="pair-claim"],[data-action="sync-connect"],[data-action="sync-pull"],[data-action="sync-push"],[data-action="sync-gen"],[data-action="sync-auto"],[data-action="sync-rotate"],[data-action="sync-erase"],[data-action="sync-remember"]');
     if (!b) return;
     const act = b.dataset.action;
+
+    if (act === "pair-create") { createPairing(); return; }
+    if (act === "pair-open") {
+      A.$("pair-claim").hidden = false;
+      A.$("pair-show").hidden = true;
+      A.$("pair-input").focus();
+      return;
+    }
+    if (act === "pair-claim") { claimPairing(); return; }
 
     if (act === "sync-gen") { A.$("sync-key").value = genKey(); return; }
     if (act === "sync-auto") {
