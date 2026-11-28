@@ -15,6 +15,7 @@
   let lastPushedAt = 0;
   let pushTimer = null;
   let lastRemoteWasEncrypted = false; // set once the cloud is known to hold an encrypted copy
+  let lastPullOkAt = 0, lastPushOkAt = 0; // this device's own successful syncs
 
   // ---------- per-item merge ----------
   // Devices MERGE instead of replacing whole states: items are combined by id,
@@ -263,13 +264,22 @@
     }
   }
 
+  // Failures used to hide in the tiny settings status line - surface them.
+  const toastSeen = {};
+  function toastOnce(msg) {
+    if (toastSeen[msg]) return;
+    toastSeen[msg] = true;
+    A.toast(msg);
+  }
+
   async function push(silent) {
     const key = A.state.prefs.syncKey;
     if (!key) { if (!silent) status("Set a sync key first.", true); return; }
     if (!e2eeAvailable() && lastRemoteWasEncrypted) {
       // This device can only send plaintext; the cloud holds an encrypted
       // copy from another device. Overwriting it would destroy that data.
-      if (!silent) status("This device is on http and cannot encrypt. Pushing would overwrite your encrypted cloud data - use the https site (GitHub Pages address) on this device instead.", true);
+      status("This device is on http and cannot encrypt. Pushing would overwrite your encrypted cloud data - use the https site (GitHub Pages address) on this device instead.", true);
+      toastOnce("Push blocked: http device cannot encrypt - open the https site here.");
       return;
     }
     try {
@@ -280,10 +290,12 @@
         : cloneForPlaintext(A.state);
       await apiPost(key, payload);
       lastPushedAt = A.state._updatedAt;
+      lastPushOkAt = Date.now();
       refreshPill();
       status(silent ? "Synced (push) " + new Date().toLocaleTimeString() : "Pushed (" + (e2eeAvailable() ? "encrypted" : "PLAINTEXT — insecure connection") + ").");
     } catch (e) {
       status("Push failed: " + e.message, true);
+      toastOnce("Push failed: " + e.message);
     }
   }
 
@@ -326,8 +338,10 @@
       // Merge, don't replace: items combine by id, newest edit wins, deletions
       // win via tombstones. Edits made on either device survive the sync.
       const m = mergeStates(A.state, incoming);
+      lastPullOkAt = Date.now();
       if (!m.changed) {
         status("Already up to date.");
+        refreshPill();
         return;
       }
       A.state = m.state;
@@ -345,13 +359,18 @@
       const ae = document.activeElement;
       const editing = ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA");
       if (A.currentView && !editing) A.nav(A.currentView);
+      refreshPill();
       push(true); // share the merged result so both sides converge
     } catch (e) {
       status("Pull failed: " + e.message, true);
+      toastOnce("Pull failed: " + e.message);
     }
   }
 
   // ---------- sidebar sync pill ----------
+  // Honest states: "Synced" only after THIS device pulled or pushed; meta-only
+  // reachability says "Cloud reachable" so a lying green dot can't hide a
+  // failed pull.
   function setPill(txt, state) {
     const p = A.$("sync-pill");
     if (!p) return;
@@ -363,10 +382,17 @@
   function refreshPill() {
     const key = A.state.prefs.syncKey;
     if (!key) { setPill(null); return; }
+    if (!e2eeAvailable() && lastRemoteWasEncrypted) { setPill("http: cannot decrypt", "off"); return; }
     fetch(apiUrl("/api/meta?key=" + encodeURIComponent(key)), { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((j) => setPill("Synced " + new Date(j.updatedAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), "ok"))
-      .catch(() => setPill("Offline", "off"));
+      .then(() => {
+        const last = Math.max(lastPullOkAt, lastPushOkAt);
+        setPill(last ? "Synced " + new Date(last).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Cloud reachable", "ok");
+      })
+      .catch((e) => {
+        if (e && e.message === "404") setPill("Cloud OK - nothing stored", "ok");
+        else setPill("Offline", "off");
+      });
   }
   setInterval(refreshPill, 60000);
   window.addEventListener("DOMContentLoaded", () => setTimeout(refreshPill, 1600));
@@ -396,6 +422,13 @@
       '<button class="btn btn-ghost danger" data-action="sync-erase">Erase cloud copy</button></div>' +
       '<p class="muted tiny" id="sync-status">' + (p.syncKey ? "Key set on this device." : "No key yet.") + "</p>" +
       '<p class="muted tiny" id="sync-meta"></p>' +
+      '<div class="sync-health card"><h3 class="sec-title">Sync health</h3>' +
+      '<p class="muted tiny">Local: <strong>' + (A.state.tasks || []).filter((x) => !x.done).length + " open tasks</strong>, " +
+      (A.state.events || []).length + " events, " + (A.state.routines || []).length + " routines, " +
+      (A.state.projects || []).length + " projects, " + (A.state.grades || []).length + " grade subjects</p>" +
+      '<p class="muted tiny">Key on this device: <strong>' + (p.syncKey ? p.syncKey.slice(0, 12) + "…" : "none") + "</strong> — it must match exactly on every device. Server: <strong>" + A.esc((p.syncUrl || "same origin as this page").slice(0, 60)) + "</strong></p>" +
+      '<p class="muted tiny" id="sync-test">Self-test checks: server reachable, push works, and this device can actually encrypt and read back its own data.</p>' +
+      '<div class="form-actions"><button class="btn btn-ghost" data-action="sync-selftest">Run sync self-test</button></div></div>' +
       '<div class="pairing"><h3 class="sec-title">Sign in on another device with a code</h3>' +
       '<p class="muted tiny">No typing long keys. This device creates a short code; the other device enters it and inherits this session — key, server, everything.</p>' +
       '<div class="pair-zone">' +
@@ -430,6 +463,37 @@
         el.textContent = "No cloud activity recorded for this key yet.";
       }
     } catch (e) { /* silent */ }
+  }
+
+  // End-to-end check of everything THIS device needs for sync to work: reach,
+  // write, encrypt/decrypt, read-back, cleanup. Names the exact failing leg.
+  async function selfTest() {
+    const el = A.$("sync-test");
+    const out = (msg, err) => {
+      if (el) { el.textContent = msg; el.style.color = err ? "var(--red)" : "var(--muted)"; }
+      A.toast(msg);
+    };
+    const p = A.state.prefs;
+    if (!p.syncKey) return out("No sync key on this device - connect or pair first.", true);
+    const probeKey = (p.syncKey + "-probe9").slice(0, 64);
+    try {
+      const ping = await fetch(apiUrl("/api/ping"));
+      if (!ping.ok) return out("1/3 Server unreachable (ping said " + ping.status + ").", true);
+      const payload = e2eeAvailable()
+        ? await encryptState(probeKey, { version: 3, probe: Date.now() })
+        : { version: 3, probe: Date.now(), __insecure: true };
+      await apiPost(probeKey, payload);
+      const back = await apiGet(probeKey);
+      if (back.empty) return out("2/3 Push+read failed: the server reports nothing stored. Push to this server is broken.", true);
+      if (back.v === 2) {
+        const dec = await decryptState(probeKey, back);
+        if (!dec || !dec.probe) return out("3/3 This device cannot decrypt its own push (crypto unavailable or corrupted) - sync against other devices cannot work here.", true);
+      }
+      apiDelete(probeKey).catch(() => {});
+      out("All checks passed on this device (reach, write, encrypt, read back). If tasks still differ between devices, they are not on the SAME key or server - compare the key prefixes in Sync health on each device.", false);
+    } catch (e) {
+      out("Self-test failed: " + e.message, true);
+    }
   }
 
   // ---------- pairing (sign in on a new device with a short code) ----------
@@ -565,7 +629,7 @@
   }
 
   document.addEventListener("click", async (e) => {
-    const b = e.target.closest('[data-action="pair-create"],[data-action="pair-open"],[data-action="pair-claim"],[data-action="sync-connect"],[data-action="sync-pull"],[data-action="sync-push"],[data-action="sync-gen"],[data-action="sync-auto"],[data-action="sync-rotate"],[data-action="sync-erase"],[data-action="sync-remember"]');
+    const b = e.target.closest('[data-action="pair-create"],[data-action="pair-open"],[data-action="pair-claim"],[data-action="sync-connect"],[data-action="sync-pull"],[data-action="sync-push"],[data-action="sync-gen"],[data-action="sync-auto"],[data-action="sync-rotate"],[data-action="sync-erase"],[data-action="sync-remember"],[data-action="sync-selftest"]');
     if (!b) return;
     const act = b.dataset.action;
 
@@ -619,6 +683,7 @@
     }
     if (act === "sync-pull") { pull(false, false); return; }
     if (act === "sync-push") { push(false); return; }
+    if (act === "sync-selftest") { selfTest(); return; }
 
     if (act === "sync-rotate") {
       const oldKey = A.state.prefs.syncKey;
