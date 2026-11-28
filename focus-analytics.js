@@ -87,44 +87,345 @@
   }
   setInterval(tick, 500);
 
-  // ---------- ambient sound (WebAudio, no files) ----------
-  let audioCtx = null, noiseNode = null, gainNode = null;
-  function toggleAmbient() {
-    const btn = A.$("ambient-btn");
-    if (!btn) return;
-    if (noiseNode) {
-      noiseNode.stop();
-      noiseNode = null;
-      btn.classList.remove("on");
-      btn.setAttribute("aria-pressed", "false");
-      return;
+  // ---------- ambient soundscapes (procedural WebAudio, no files) ----------
+  // Every soundscape is synthesized live: noise beds with drifting filters plus
+  // thousands of tiny randomized events (droplets, crackles, plinks, chirps)
+  // panned across the stereo field, so it reads as a real place, not a loop.
+  const Sound = (() => {
+    let ctx = null, master = null, out = null, current = null, curName = null;
+    let liveNodes = [];
+
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const LABELS = {
+      rain: "Rain", storm: "Rainstorm", waves: "Ocean waves", fire: "Campfire",
+      night: "Forest night", stream: "Creek", deep: "Deep hum",
+    };
+
+    function volCurve() {
+      const v = (typeof A.state.prefs.focusVolume === "number" ? A.state.prefs.focusVolume : 60) / 100;
+      return Math.pow(v, 1.4) * 0.9;
     }
-    try {
-      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-      const bufferSize = 2 * audioCtx.sampleRate;
-      const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
-      const data = buffer.getChannelData(0);
-      let last = 0;
-      for (let i = 0; i < bufferSize; i++) {
-        const white = Math.random() * 2 - 1;
-        last = (last + 0.02 * white) / 1.02;
-        data[i] = last * 3.5;
+
+    function ensure() {
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return false;
+        ctx = new AC();
+        master = ctx.createGain();
+        master.gain.value = volCurve();
+        out = master;
+        out.connect(ctx.destination);
       }
-      noiseNode = audioCtx.createBufferSource();
-      noiseNode.buffer = buffer;
-      noiseNode.loop = true;
-      gainNode = audioCtx.createGain();
-      gainNode.gain.value = 0.05;
-      noiseNode.connect(gainNode).connect(audioCtx.destination);
-      noiseNode.start();
-      btn.classList.add("on");
-      btn.setAttribute("aria-pressed", "true");
-      A.toast("Ambient rain-like noise on. Click again to stop.");
-    } catch (e) {
-      A.toast("Audio not available in this browser.");
+      if (ctx.state === "suspended") ctx.resume();
+      master.gain.value = volCurve();
+      return true;
     }
-  }
-  window.addEventListener("beforeunload", () => { if (noiseNode) try { noiseNode.stop(); } catch (e) {} });
+
+    function noiseBuf(seconds, color) {
+      const len = Math.floor(ctx.sampleRate * seconds);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      if (color === "brown") {
+        let last = 0;
+        for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; }
+      } else if (color === "pink") {
+        let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+        for (let i = 0; i < len; i++) {
+          const w = Math.random() * 2 - 1;
+          b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.96900 * b2 + w * 0.1538520;
+          b3 = 0.86650 * b3 + w * 0.3104856; b4 = 0.55000 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.0168980;
+          d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+          b6 = w * 0.115926;
+        }
+      } else {
+        for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      }
+      return buf;
+    }
+
+    function loopNoise(color, secs) {
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuf(secs || 4, color);
+      src.loop = true;
+      liveNodes.push(src);
+      src.start();
+      return src;
+    }
+    function filt(type, freq, q) {
+      const f = ctx.createBiquadFilter();
+      f.type = type; f.frequency.value = freq;
+      if (q) f.Q.value = q;
+      return f;
+    }
+    function gain(v) { const g = ctx.createGain(); g.gain.value = v; return g; }
+    function pan(p) {
+      if (ctx.createStereoPanner) { const n = ctx.createStereoPanner(); n.pan.value = p; return n; }
+      return gain(1);
+    }
+    function chain(...nodes) { for (let i = 0; i < nodes.length - 1; i++) nodes[i].connect(nodes[i + 1]); return nodes[nodes.length - 1]; }
+    function lfo(freq, depth, target, base) {
+      const osc = ctx.createOscillator();
+      osc.frequency.value = freq;
+      const g = gain(depth);
+      target.value = base;
+      osc.connect(g).connect(target);
+      liveNodes.push(osc);
+      osc.start();
+      return osc;
+    }
+    // randomized repeating events; returns a kill function
+    function every(stopList, minMs, maxMs, fn) {
+      let alive = true;
+      stopList.push(() => { alive = false; });
+      const tick = () => {
+        if (!alive) return;
+        fn();
+        setTimeout(tick, rnd(minMs, maxMs));
+      };
+      setTimeout(tick, rnd(minMs, maxMs) * 0.25);
+    }
+
+    // one short noise burst shaped by a bandpass and an envelope
+    function burst(stopList, opts) {
+      const t = ctx.currentTime + (opts.delay || 0);
+      const src = ctx.createBufferSource();
+      src.buffer = opts.buffer;
+      const f = filt("bandpass", opts.freq, opts.q || 4);
+      const g = gain(0.0001);
+      const p = pan(opts.pan || 0);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(opts.peak, t + (opts.attack || 0.004));
+      g.gain.exponentialRampToValueAtTime(0.0001, t + (opts.decay || 0.08));
+      chain(src, f, g, p, master);
+      src.start(t, rnd(0, opts.buffer.duration - opts.dur - 0.01), opts.dur);
+      src.stop(t + opts.dur + (opts.decay || 0.08) + 0.05);
+    }
+
+    // ---------- soundscape builders ----------
+
+    // Rain / Rainstorm: pink-noise bed, fine spray hiss, thousands of random
+    // droplet bursts panned across the field, bed loudness drifting in gusts.
+    function rainish(o) {
+      const stops = [];
+      const white = noiseBuf(3, "white");
+      const bedGain = gain(0.0001);
+      chain(loopNoise("pink", 4), filt("lowpass", o.bedFreq), bedGain, pan(0), master);
+      chain(loopNoise("white", 3), filt("highpass", o.hissFreq || 3800), gain(o.hiss || 0.035), master);
+      bedGain.gain.linearRampToValueAtTime(o.bedGain, ctx.currentTime + 1.5);
+      // breeze gusts: bed slowly breathes
+      every(stops, 3500, 9000, () => {
+        bedGain.gain.cancelScheduledValues(ctx.currentTime);
+        bedGain.gain.linearRampToValueAtTime(o.bedGain * rnd(0.6, 1.25), ctx.currentTime + rnd(2, 5));
+      });
+      // droplets
+      every(stops, o.dropMin, o.dropMax, () => {
+        burst(stops, {
+          buffer: white, dur: rnd(0.02, 0.05), freq: rnd(900, 6500), q: rnd(6, 14),
+          peak: rnd(0.02, o.peak), decay: rnd(0.03, 0.12), pan: rnd(-0.85, 0.85),
+        });
+      });
+      if (o.thunder) {
+        const brown = noiseBuf(6, "brown");
+        every(stops, 20000, 50000, () => {
+          const t = ctx.currentTime;
+          const src = ctx.createBufferSource();
+          src.buffer = brown;
+          const g = gain(0.0001);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.linearRampToValueAtTime(rnd(0.3, 0.5), t + rnd(0.6, 1.4));
+          g.gain.exponentialRampToValueAtTime(0.0001, t + rnd(4, 7));
+          chain(src, filt("lowpass", 140), g, pan(rnd(-0.5, 0.5)), master);
+          src.start(t, 0, 7);
+          src.stop(t + 7.2);
+          // distant echo roll
+          burst(stops, { buffer: brown, dur: 3, freq: 90, q: 0.6, peak: 0.12, attack: 0.8, decay: 4, pan: rnd(-0.6, 0.6), delay: rnd(1.2, 2.2) });
+        });
+      }
+      return { stops, sources: [white] };
+    }
+
+    // Ocean waves: slow brown swells with two slightly different LFOs (never
+    // exactly repeats) plus a foam hiss that blooms as each wave breaks.
+    function waves() {
+      const stops = [];
+      const swellG = gain(0.28);
+      chain(loopNoise("brown", 5), filt("lowpass", 420), swellG, pan(0), master);
+      lfo(0.09, 0.17, swellG.gain, 0.28);
+      lfo(0.068, 0.09, swellG.gain, 0.28);
+      const foamG = gain(0.012);
+      chain(loopNoise("white", 3), filt("bandpass", 2600, 0.7), foamG, master);
+      lfo(0.083, 0.05, foamG.gain, 0.012);
+      const white = noiseBuf(3, "white");
+      every(stops, 7000, 16000, () => {
+        burst(stops, { buffer: white, dur: 1.6, freq: 1100, q: 0.5, peak: rnd(0.14, 0.26), attack: rnd(0.7, 1.4), decay: rnd(1.8, 3), pan: rnd(-0.4, 0.4) });
+      });
+      return { stops, sources: [] };
+    }
+
+    // Campfire: warm low bed with irregular crackle bursts and occasional pops.
+    function fire() {
+      const stops = [];
+      chain(loopNoise("brown", 5), filt("lowpass", 320), gain(0.16), master);
+      const white = noiseBuf(2, "white");
+      every(stops, 55, 340, () => {
+        burst(stops, {
+          buffer: white, dur: rnd(0.015, 0.06), freq: rnd(1000, 5600), q: rnd(1.5, 6),
+          peak: rnd(0.04, 0.17), decay: rnd(0.02, 0.09), pan: rnd(-0.6, 0.6),
+        });
+      });
+      every(stops, 2000, 7000, () => {
+        const t = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        osc.frequency.value = rnd(65, 140);
+        const g = gain(0.0001);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(rnd(0.12, 0.2), t + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + rnd(0.1, 0.18));
+        chain(osc, g, pan(rnd(-0.5, 0.5)), master);
+        osc.start(t);
+        osc.stop(t + 0.25);
+        burst(stops, { buffer: white, dur: 0.09, freq: 700, q: 0.8, peak: 0.1, decay: 0.12, pan: rnd(-0.4, 0.4) });
+      });
+      return { stops, sources: [white] };
+    }
+
+    // Forest night: dark quiet floor, cricket choruses with distinct voices,
+    // and a distant owl every so often.
+    function night() {
+      const stops = [];
+      chain(loopNoise("brown", 5), filt("lowpass", 210), gain(0.05), master);
+      const voices = [
+        { f: rnd(4100, 4400), rate: rnd(0.4, 0.9) },
+        { f: rnd(4400, 4750), rate: rnd(0.6, 1.4) },
+        { f: rnd(4750, 5100), rate: rnd(0.3, 0.7) },
+      ];
+      for (const v of voices) {
+        every(stops, 400 / v.rate, 2600 / v.rate, () => {
+          const pulses = Math.floor(rnd(3, 7));
+          const t0 = ctx.currentTime;
+          for (let k = 0; k < pulses; k++) {
+            const osc = ctx.createOscillator();
+            osc.frequency.value = v.f * rnd(0.99, 1.01);
+            const g = gain(0.0001);
+            const t = t0 + k * 0.03;
+            g.gain.setValueAtTime(0.0001, t);
+            g.gain.linearRampToValueAtTime(rnd(0.015, 0.035), t + 0.004);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + 0.022);
+            chain(osc, g, pan(rnd(-0.7, 0.7)), master);
+            osc.start(t);
+            osc.stop(t + 0.04);
+          }
+        });
+      }
+      every(stops, 20000, 45000, () => {
+        const hoot = (delay, dur, f0) => {
+          const t = ctx.currentTime + delay;
+          const osc = ctx.createOscillator();
+          osc.frequency.setValueAtTime(f0, t);
+          osc.frequency.linearRampToValueAtTime(f0 * 0.88, t + dur);
+          const g = gain(0.0001);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.linearRampToValueAtTime(0.09, t + 0.18);
+          g.gain.setValueAtTime(0.09, t + dur * 0.6);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+          chain(osc, filt("lowpass", 900), g, pan(rnd(-0.3, 0.3)), master);
+          osc.start(t);
+          osc.stop(t + dur + 0.1);
+        };
+        hoot(0, 0.55, rnd(300, 340));
+        hoot(rnd(0.45, 0.7), 0.8, rnd(300, 340));
+      });
+      return { stops, sources: [] };
+    }
+
+    // Creek: rushing band-passed water with random plinks dropping pitch.
+    function stream() {
+      const stops = [];
+      chain(loopNoise("white", 3), filt("bandpass", 1400, 0.6), gain(0.13), master);
+      chain(loopNoise("brown", 5), filt("lowpass", 480), gain(0.05), master);
+      chain(loopNoise("white", 3), filt("highpass", 5200), gain(0.012), master);
+      every(stops, 150, 900, () => {
+        const t = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const f0 = rnd(900, 2400);
+        osc.frequency.setValueAtTime(f0, t);
+        osc.frequency.exponentialRampToValueAtTime(rnd(300, 700), t + rnd(0.05, 0.13));
+        const g = gain(0.0001);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(rnd(0.04, 0.14), t + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + rnd(0.07, 0.16));
+        chain(osc, g, pan(rnd(-0.75, 0.75)), master);
+        osc.start(t);
+        osc.stop(t + 0.22);
+      });
+      return { stops, sources: [] };
+    }
+
+    // Deep hum: the original soft brown noise, kept as a minimal option.
+    function deep() {
+      const stops = [];
+      chain(loopNoise("brown", 5), filt("lowpass", 500), gain(0.2), master);
+      return { stops, sources: [] };
+    }
+
+    const BUILDERS = {
+      rain: () => rainish({ bedFreq: 1200, bedGain: 0.3, hiss: 0.035, dropMin: 28, dropMax: 95, peak: 0.09 }),
+      storm: () => rainish({ bedFreq: 900, bedGain: 0.42, hiss: 0.05, dropMin: 10, dropMax: 45, peak: 0.15, thunder: true }),
+      waves, fire, night, stream, deep,
+    };
+
+    function stopInternal(fast) {
+      if (!current) return;
+      if (out && master) {
+        try {
+          master.gain.cancelScheduledValues(ctx.currentTime);
+          master.gain.setValueAtTime(master.gain.value, ctx.currentTime);
+          master.gain.linearRampToValueAtTime(0.0001, ctx.currentTime + (fast ? 0.05 : 0.2));
+        } catch (e) { /* context closing */ }
+      }
+      const c = current;
+      const nodes = liveNodes;
+      liveNodes = [];
+      current = null;
+      curName = null;
+      setTimeout(() => {
+        for (const s of c.stops) { try { s(); } catch (e) {} }
+        for (const n of nodes) { try { n.stop(); } catch (e) {} }
+      }, fast ? 20 : 260);
+    }
+
+    function play(name) {
+      if (!ensure()) { A.toast("Audio not available in this browser."); return false; }
+      stopInternal(true);
+      const build = BUILDERS[name] || BUILDERS.rain;
+      current = build();
+      curName = BUILDERS[name] ? name : "rain";
+      try {
+        master.gain.cancelScheduledValues(ctx.currentTime);
+        master.gain.setValueAtTime(0.0001, ctx.currentTime);
+        master.gain.linearRampToValueAtTime(volCurve(), ctx.currentTime + 0.4);
+      } catch (e) { /* ignore */ }
+      return true;
+    }
+
+    function stop() { stopInternal(false); }
+    function toggle(name) {
+      if (current) { stop(); return false; }
+      return play(name || A.state.prefs.focusSound || "rain");
+    }
+    function playing() { return !!current; }
+    function currentName() { return curName; }
+    function labels() { return LABELS; }
+    function setVolume() {
+      if (ctx && master) {
+        try { master.gain.cancelScheduledValues(ctx.currentTime); master.gain.linearRampToValueAtTime(volCurve(), ctx.currentTime + 0.08); } catch (e) {}
+      }
+    }
+
+    return { play, stop, toggle, playing, currentName, labels, setVolume };
+  })();
+
+  window.addEventListener("beforeunload", () => { try { Sound.stop(); } catch (e) {} });
 
   A.register("focus", {
     title: "Focus Mode",
@@ -138,6 +439,11 @@
       const target = c && c.target ? c.target : A.state.prefs.focusMinutes * 60000;
       const rem = currentRemaining();
       const disp = c ? (c.target ? fmtMMSS(rem) : fmtMMSS(c.accum + (c.running ? Date.now() - c.startedAt : 0))) : fmtMMSS(target);
+      const sndLabels = Sound.labels();
+      const sndOn = Sound.playing();
+      const curSnd = A.state.prefs.focusSound || "rain";
+      const soundOpts = Object.keys(sndLabels).map((k) => '<option value="' + k + '"' + (k === curSnd ? " selected" : "") + ">" + sndLabels[k] + "</option>").join("");
+      const soundVol = typeof A.state.prefs.focusVolume === "number" ? A.state.prefs.focusVolume : 60;
 
       root.innerHTML = '<div class="view-head"><h1 class="view-title">Focus Mode</h1>' +
         (c ? '<span class="chip ' + (c.mode === "break" ? "chip-personal" : "chip-coding") + '">' + (c.running ? "Running" : "Paused") + " - " + c.mode + "</span>" : "") + "</div>" +
@@ -153,7 +459,11 @@
         '<button class="btn btn-blue" data-action="f-startpause">' + (c && c.running ? ICONS.pause(12) + " Pause" : ICONS.play(12) + " " + (c ? "Resume" : "Start")) + "</button>" +
         '<button class="btn btn-ghost" data-action="f-finish">' + (c ? "Finish & log" : "") + "</button>" +
         '<button class="btn btn-ghost" data-action="f-discard">' + (c ? "Discard" : "") + "</button>" +
-        '<button class="mini-btn sound-btn" id="ambient-btn" data-action="f-ambient" aria-pressed="false" aria-label="Toggle ambient sound">' + ICONS.sound(13) + " Ambient</button>" +
+        '<button class="mini-btn sound-btn' + (sndOn ? " on" : "") + '" id="ambient-btn" data-action="f-ambient" aria-pressed="' + sndOn + '" aria-label="Toggle ambient sound">' + ICONS.sound(13) + " " + (sndOn ? "On" : "Ambient") + "</button>" +
+        "</div>" +
+        '<div class="field-row sound-row">' +
+        '<div class="field grow"><label for="sound-pick">Soundscape</label><select id="sound-pick" class="form-input">' + soundOpts + "</select></div>" +
+        '<div class="field"><label for="sound-vol">Volume</label><input id="sound-vol" type="range" min="0" max="100" step="1" value="' + soundVol + '" style="margin-top:18px"></div>' +
         "</div></div>" +
         '<div class="card focus-side"><h2 class="sec-title">Session setup</h2>' +
         '<div class="field"><label for="ff-mode">Type</label><select id="ff-mode" data-action="f-mode"><option value="pomodoro">Pomodoro (focus + breaks)</option><option value="custom">Custom timer</option><option value="stopwatch">Stopwatch</option></select></div>' +
@@ -194,7 +504,17 @@
       A.toast("Session discarded - nothing logged.");
       renderFocus();
     }
-    else if (act === "f-ambient") toggleAmbient();
+    else if (act === "f-ambient") {
+      const pick = A.$("sound-pick");
+      const on = Sound.toggle(pick ? pick.value : undefined);
+      const btn2 = A.$("ambient-btn");
+      if (btn2) {
+        btn2.classList.toggle("on", on);
+        btn2.setAttribute("aria-pressed", String(on));
+        btn2.innerHTML = ICONS.sound(13) + " " + (on ? "On" : "Ambient");
+      }
+      if (on) A.toast((Sound.labels()[Sound.currentName()] || "Soundscape") + " on. Pick another soundscape below to switch.");
+    }
     else if (act === "f-begin") beginSession();
     else if (act === "rv-save") saveReview();
     else if (act === "rv-del") {
@@ -205,10 +525,29 @@
     }
   });
 
+  document.addEventListener("input", (e) => {
+    if (e.target.id === "sound-vol") {
+      A.state.prefs.focusVolume = Math.min(100, Math.max(0, parseInt(e.target.value, 10) || 0));
+      Sound.setVolume();
+    }
+  });
+
   document.addEventListener("change", (e) => {
     if (e.target.id === "ff-min") {
       A.state.prefs.focusMinutes = Math.min(120, Math.max(5, parseInt(e.target.value, 10) || 25));
       A.save();
+    }
+    if (e.target.id === "sound-vol") {
+      A.state.prefs.focusVolume = Math.min(100, Math.max(0, parseInt(e.target.value, 10) || 0));
+      A.save();
+    }
+    if (e.target.id === "sound-pick") {
+      A.state.prefs.focusSound = e.target.value;
+      A.save();
+      if (Sound.playing()) {
+        Sound.play(e.target.value);
+        A.toast((Sound.labels()[Sound.currentName()] || "Soundscape") + " on.");
+      }
     }
     if (e.target.id === "ff-task") {
       A.state.focusTaskId = e.target.value || null;
