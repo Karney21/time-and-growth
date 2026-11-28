@@ -38,7 +38,11 @@
     root.innerHTML = '<div class="view-head"><h1 class="view-title">Calendar</h1>' +
       '<div class="head-btns"><button class="mini-btn" data-action="prev" aria-label="Previous month">' + ICONS.chevL(13) + '</button>' +
       '<button class="btn btn-ghost" data-action="today">This month</button>' +
-      '<button class="mini-btn" data-action="next" aria-label="Next month">' + ICONS.chevR(13) + "</button></div></div>" +
+      '<button class="mini-btn" data-action="next" aria-label="Next month">' + ICONS.chevR(13) + "</button>" +
+      '<button class="mini-btn" data-action="print-week" title="Print this week">' + ICONS.review(13) + "</button>" +
+      '<button class="mini-btn" data-action="ics-export" title="Export calendar (.ics)">' + ICONS.download(13) + "</button>" +
+      '<label class="mini-btn" title="Import .ics file">' + ICONS.upload(13) + '<input type="file" id="ics-file" accept=".ics,text/calendar" hidden></label>' +
+      "</div></div>" +
       '<p class="view-sub">' + A.esc(monthName) + " - times shown in " + A.esc(A.state.profile.timezone) + "</p>" +
       '<div class="cal-grid card" role="grid">' +
       ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => '<div class="cal-dow">' + d + "</div>").join("") +
@@ -95,14 +99,131 @@
     render,
   });
 
+  // ---------- .ics import / export ----------
+  const p2 = (n) => String(n).padStart(2, "0");
+  const icsEscape = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  const icsStamp = (d) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+
+  function buildICS() {
+    const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Time and Growth//EN", "CALSCALE:GREGORIAN"];
+    A.state.events.forEach((e) => {
+      lines.push("BEGIN:VEVENT", "UID:" + e.id + "@time-and-growth", "DTSTAMP:" + icsStamp(new Date()));
+      if (e.start) {
+        const [h, mi] = e.start.split(":").map(Number);
+        let eh = h, emi = mi;
+        if (e.end) [eh, emi] = e.end.split(":").map(Number);
+        else if (h + 1 < 24) eh = h + 1;
+        lines.push("DTSTART:" + e.date.replace(/-/g, "") + "T" + p2(h) + p2(mi) + "00");
+        lines.push("DTEND:" + e.date.replace(/-/g, "") + "T" + p2(eh) + p2(emi) + "00");
+      } else {
+        lines.push("DTSTART;VALUE=DATE:" + e.date.replace(/-/g, ""));
+        lines.push("DTEND;VALUE=DATE:" + A.addDaysStr(e.date, 1).replace(/-/g, ""));
+      }
+      lines.push("SUMMARY:" + icsEscape(e.title), "END:VEVENT");
+    });
+    lines.push("END:VCALENDAR");
+    return lines.join("\r\n");
+  }
+
+  function downloadICS() {
+    const blob = new Blob([buildICS()], { type: "text/calendar" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "time-and-growth-calendar.ics";
+    a.click();
+    URL.revokeObjectURL(a.href);
+    A.toast("Calendar exported (.ics).");
+  }
+
+  function dtToParts(raw, dateOnly) {
+    if (dateOnly || !/T/i.test(raw)) {
+      const m = raw.match(/^(\d{4})(\d{2})(\d{2})/);
+      return m ? { date: m[1] + "-" + m[2] + "-" + m[3], time: "" } : null;
+    }
+    const m = raw.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z)?$/i);
+    if (!m) return null;
+    if (m[7]) { // UTC -> this device's timezone
+      const dt = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)));
+      return { date: dt.getFullYear() + "-" + p2(dt.getMonth() + 1) + "-" + p2(dt.getDate()), time: p2(dt.getHours()) + ":" + p2(dt.getMinutes()) };
+    }
+    return { date: m[1] + "-" + m[2] + "-" + m[3], time: m[4] + ":" + m[5] };
+  }
+
+  function importICS(text) {
+    const unfolded = text.replace(/\r\n[ \t]/g, "").replace(/\n[ \t]/g, "").split(/\r?\n/);
+    let cur = null, count = 0;
+    for (const line of unfolded) {
+      if (line === "BEGIN:VEVENT") { cur = {}; continue; }
+      if (line === "END:VEVENT") {
+        if (cur && cur.summary && cur.start) {
+          const s = cur.start, e = cur.end;
+          A.state.events.push({
+            id: A.uid(), title: cur.summary, date: s.date,
+            start: s.time || null, end: e && e.date === s.date ? e.time || null : null,
+            category: "other", kind: "event", color: null, taskId: null, createdAt: Date.now(),
+          });
+          count++;
+        }
+        cur = null;
+        continue;
+      }
+      if (!cur) continue;
+      const ci = line.indexOf(":");
+      if (ci < 0) continue;
+      const key = line.slice(0, ci).toUpperCase();
+      const val = line.slice(ci + 1);
+      if (key === "SUMMARY" || key.startsWith("SUMMARY;")) {
+        cur.summary = val.replace(/\\n/gi, " ").replace(/\\,/g, ",").replace(/\\;/g, ";").replace(/\\\\/g, "\\");
+      } else if (key.startsWith("DTSTART")) {
+        cur.start = dtToParts(val, key.includes("VALUE=DATE"));
+      } else if (key.startsWith("DTEND")) {
+        cur.end = dtToParts(val, key.includes("VALUE=DATE"));
+      }
+    }
+    if (count) {
+      A.save();
+      A.toast("Imported " + count + " event" + (count === 1 ? "" : "s") + " from the file.");
+      A.nav("calendar");
+    } else A.toast("No events found in that file.");
+  }
+
+  // ---------- print week ----------
+  function printWeek() {
+    const t = A.todayStr();
+    const dow = (new Date(t + "T00:00").getDay() + 6) % 7;
+    const monday = A.addDaysStr(t, -dow);
+    const cols = [0, 1, 2, 3, 4, 5, 6].map((i) => {
+      const d = A.addDaysStr(monday, i);
+      const evs = A.state.events.filter((e) => e.date === d).sort((a, b) => (a.start || "99") < (b.start || "99") ? -1 : 1);
+      const tks = A.state.tasks.filter((x) => x.due === d && !x.done);
+      const wd = new Date(d + "T00:00").toLocaleDateString("en-GB", { weekday: "short" });
+      return '<div class="pw-day"><h3>' + wd + " " + Number(d.slice(8)) + "</h3>" +
+        evs.map((e) => '<p><b>' + (e.start ? A.fmtTime(e.start) : "all day") + "</b> " + A.esc(e.title) + "</p>").join("") +
+        tks.map((x) => "<p>[ ] " + A.esc(x.title) + "</p>").join("") +
+        (!evs.length && !tks.length ? '<p class="dim">-</p>' : "") +
+        "</div>";
+    }).join("");
+    const w = window.open("", "_blank", "width=980,height=720");
+    if (!w) { A.toast("Allow pop-ups to print the week."); return; }
+    w.document.write('<!DOCTYPE html><html><head><title>Week of ' + monday + ' - Time &amp; Growth</title>' +
+      "<style>body{font-family:'Segoe UI',system-ui,sans-serif;margin:22px;color:#111}h1{font-size:18px;margin:0 0 14px}.pw-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:10px}.pw-day{border:1px solid #bbb;border-radius:8px;padding:8px;min-height:150px;font-size:11px}.pw-day h3{font-size:12px;margin:0 0 6px}.pw-day p{margin:3px 0}.dim{color:#bbb}@media print{.pw-day{break-inside:avoid}}</style></head><body>" +
+      "<h1>Time &amp; Growth - week of " + monday + "</h1>" +
+      '<div class="pw-grid">' + cols + "</div></body></html>");
+    w.document.close();
+    w.focus();
+    w.print();
+  }
+
   document.addEventListener("click", (e) => {
-    const b = e.target.closest('[data-action="pick"],[data-action="prev"],[data-action="next"],[data-action="today"],[data-action="ev-del"],[data-action="tk-later"]');
+    const b = e.target.closest('[data-action="pick"],[data-action="prev"],[data-action="next"],[data-action="today"],[data-action="ev-del"],[data-action="tk-later"],[data-action="ics-export"],[data-action="print-week"]');
     if (!b) return;
     const act = b.dataset.action;
     if (act === "pick") { selected = b.dataset.date; A.nav("calendar"); }
     else if (act === "prev") { cursor = A.addDaysStr(cursor, -15).slice(0, 8) + "01"; A.nav("calendar"); }
     else if (act === "next") { cursor = A.addDaysStr(cursor, 45).slice(0, 8) + "01"; A.nav("calendar"); }
     else if (act === "today") { cursor = A.todayStr().slice(0, 8) + "01"; selected = A.todayStr(); A.nav("calendar"); }
+    else if (act === "ics-export") { downloadICS(); }
+    else if (act === "print-week") { printWeek(); }
     else if (act === "ev-del") {
       A.deleteWithUndo("event", b.dataset.id, () => { A.state.events = A.state.events.filter((x) => x.id !== b.dataset.id); }, "Event");
       A.nav("calendar");
@@ -111,6 +232,16 @@
       const task = A.state.tasks.find((x) => x.id === b.dataset.id);
       if (task) { task.due = A.addDaysStr(task.due, 1); A.save(); A.toast("Moved to " + A.fmtDate(task.due)); A.nav("calendar"); }
     }
+  });
+
+  document.addEventListener("change", (e) => {
+    if (e.target.id !== "ics-file") return;
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => importICS(String(reader.result));
+    reader.readAsText(file);
   });
 
   document.addEventListener("submit", (e) => {
