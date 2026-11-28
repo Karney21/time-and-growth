@@ -699,6 +699,23 @@ input[type="time"]:focus {
 }
 ::-moz-calendar-picker-indicator:hover { opacity: 1; }
 
+/* pairing codes */
+.pairing { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+.pair-zone { display: grid; gap: 8px; margin-top: 6px; }
+.pair-code {
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: 0.35em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(120deg, var(--blue), var(--purple), var(--teal));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: var(--blue);
+  padding: 8px 0 2px;
+}
+
 /* ---------- responsive ---------- */
 @media (max-width: 900px) {
   .sidebar {
