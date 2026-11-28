@@ -32,6 +32,7 @@ window.App = (function () {
     routines: [],     // {id,title,category,days:[0-6],time,history:{},createdAt}
     projects: [],     // {id,name,desc,color,status,deadline,milestones:[{id,title,done}],createdAt}
     goals: [],        // legacy+kept: {id,title,category,target,progress,weekKey}
+    grades: [],       // {id,subject,goal,items:[{id,name,score,max,weight}]}
     focusSessions: [],// {id,mode,taskId,startIso,endIso,minutes}
     reviews: [],      // {id,weekKey,notes,stats,createdAt}
     notifications: [],// {id,message,type,refId,date,read}
@@ -183,11 +184,24 @@ window.App = (function () {
   function scanReminders() {
     const t = todayStr();
     const now = new Date();
-    state.tasks.forEach((task) => {
-      if (task.done || !task.due) return;
-      const dueSoon = task.due === t || task.due === addDaysStr(t, 1);
-      if (dueSoon) pushNotification('Task "' + task.title + '" is ' + (task.due === t ? "due today" : "due tomorrow") + ".", "task-reminder", task.id);
-    });
+      state.tasks.forEach((task) => {
+        if (task.done || !task.due) return;
+        const dueSoon = task.due === t || task.due === addDaysStr(t, 1);
+        if (dueSoon) pushNotification('Task "' + task.title + '" is ' + (task.due === t ? "due today" : "due tomorrow") + ".", "task-reminder", task.id);
+      });
+      // tasks with a start time today: ping at the minute they start (once)
+      state.tasks.forEach((task) => {
+        if (task.done || task.due !== t || !task.startTime) return;
+        const key = "tg-notified-" + task.id + "-" + t;
+        if (localStorage.getItem(key)) return;
+        const [h, m] = task.startTime.split(":").map(Number);
+        const nowMin = now.getHours() * 60 + now.getMinutes();
+        const startMin = h * 60 + m;
+        if (nowMin >= startMin && nowMin - startMin <= 1) {
+          localStorage.setItem(key, "1");
+          pushNotification('"' + task.title + '" starts now (' + fmtTime(task.startTime) + ").", "task-start", task.id);
+        }
+      });
     state.events.forEach((ev) => {
       if (ev.date !== t || !ev.start) return;
       const [h, m] = ev.start.split(":").map(Number);
@@ -255,12 +269,19 @@ window.App = (function () {
     Object.entries(views).forEach(([id, v]) => {
       if (v.title.toLowerCase().includes(q.toLowerCase())) items.push({ icon: v.icon(16), label: "Go to " + v.title, fn: () => nav(id) });
     });
-    if (q.trim()) items.unshift({ icon: ICONS.plus(16), label: 'Add task "' + q.trim() + '"', fn: () => {
-      state.tasks.push(newTask({ title: q.trim() }));
-      save();
-      toast("Task added.");
-      if (currentView === "tasks") nav("tasks");
-    } });
+    if (q.trim()) {
+      const parsed = parseQuickAdd(q.trim());
+      const bits = [];
+      if (parsed.due) bits.push(fmtDate(parsed.due));
+      if (parsed.startTime) bits.push(fmtTime(parsed.startTime));
+      if (parsed.estimate) bits.push("~" + parsed.estimate + " min");
+      items.unshift({ icon: ICONS.plus(16), label: 'Add task "' + parsed.title + '"' + (bits.length ? " - " + bits.join(", ") : ""), fn: () => {
+        state.tasks.push(newTask(parsed));
+        save();
+        toast("Task added" + (bits.length ? ": " + bits.join(", ") : "") + ".");
+        if (currentView === "tasks") nav("tasks");
+      } });
+    }
     items.push({ icon: ICONS.focus(16), label: "Start focus session", fn: () => { nav("focus"); } });
     items.push({ icon: ICONS.spark(16), label: "Ask the assistant", fn: () => { nav("assistant"); } });
     list.innerHTML = items.slice(0, 8).map((it, i) =>
@@ -270,6 +291,45 @@ window.App = (function () {
       const b = e.target.closest("[data-pi]");
       if (b) { closePalette(); items[Number(b.dataset.pi)].fn(); }
     };
+  }
+
+  // Parses a plain sentence into task fields: "math homework tomorrow 4pm ~45m"
+  // -> { title: "math homework", due: <tomorrow>, startTime: "16:00", estimate: 45 }.
+  // Deterministic and offline - no AI involved.
+  function parseQuickAdd(q) {
+    let title = q, due = null, startTime = null, estimate = null;
+    const tm = title.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i) || title.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+    if (tm) {
+      let h = parseInt(tm[1], 10);
+      const m = tm[2] ? parseInt(tm[2], 10) : 0;
+      const ap = tm[3] ? tm[3].toLowerCase() : null;
+      if (ap === "pm" && h < 12) h += 12;
+      if (ap === "am" && h === 12) h = 0;
+      if (h >= 0 && h < 24) startTime = String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0");
+      title = title.replace(tm[0], "");
+    }
+    const em = title.match(/~?\s*(\d+(?:\.\d+)?)\s*(min|mins|minutes|m|hr|hrs|hours?|h)\b/i);
+    if (em) {
+      const v = parseFloat(em[1]);
+      const unit = em[2].toLowerCase();
+      estimate = Math.round(unit[0] === "h" ? v * 60 : v);
+      title = title.replace(em[0], "");
+    }
+    const days = { sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6 };
+    const dm = title.match(/\b(today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i);
+    if (dm) {
+      const w = dm[1].toLowerCase();
+      const t = todayStr();
+      if (w === "today") due = t;
+      else if (w === "tomorrow") due = addDaysStr(t, 1);
+      else {
+        let diff = (days[w] - new Date(t + "T00:00").getDay() + 7) % 7;
+        if (diff === 0) diff = 7;
+        due = addDaysStr(t, diff);
+      }
+      title = title.replace(dm[0], "");
+    }
+    return { title: title.replace(/\s{2,}/g, " ").replace(/\s+([,.!?])/g, "$1").trim() || q.trim(), due, startTime, estimate };
   }
 
   // ---------- newTask factory ----------
@@ -363,11 +423,12 @@ window.App = (function () {
 
   function deleteWithUndo(kind, id, remove, restoreLabel) {
     let item = null;
-    if (kind === "task") item = state.tasks.find((t) => t.id === id);
-    else if (kind === "event") item = state.events.find((t) => t.id === id);
-    else if (kind === "routine") item = state.routines.find((t) => t.id === id);
-    else if (kind === "project") item = state.projects.find((t) => t.id === id);
-    else if (kind === "goal") item = state.goals.find((t) => t.id === id);
+      if (kind === "task") item = state.tasks.find((t) => t.id === id);
+      else if (kind === "event") item = state.events.find((t) => t.id === id);
+      else if (kind === "routine") item = state.routines.find((t) => t.id === id);
+      else if (kind === "project") item = state.projects.find((t) => t.id === id);
+      else if (kind === "goal") item = state.goals.find((t) => t.id === id);
+      else if (kind === "grade") item = (state.grades || []).find((t) => t.id === id);
     if (!item) return;
     remove();
     save();
@@ -380,6 +441,7 @@ window.App = (function () {
         else if (kind === "routine") state.routines.push(lastDeleted.item);
         else if (kind === "project") state.projects.push(lastDeleted.item);
         else if (kind === "goal") state.goals.push(lastDeleted.item);
+        else if (kind === "grade") (state.grades = state.grades || []).push(lastDeleted.item);
         lastDeleted = null;
         save();
         nav(currentView);
