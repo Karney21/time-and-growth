@@ -3,7 +3,7 @@
 // - Pages: network-first so a deploy reaches users on the next load, with the
 //   cached copy as offline fallback.
 // - Assets: stale-while-revalidate — instant from cache, refreshed in background.
-const VERSION = "tg-sw-v1";
+const VERSION = "tg-sw-v2";
 const ASSETS = [
   "./",
   "index.html",
