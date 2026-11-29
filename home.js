@@ -10,6 +10,7 @@
     { id: "timeline", label: "Today timeline", visible: true },
     { id: "routines", label: "Routines today", visible: true },
     { id: "projects", label: "Project progress", visible: true },
+    { id: "grades-home", label: "Grades overview", visible: true },
     { id: "focus", label: "Focus today", visible: true },
     { id: "insights", label: "Insights", visible: true },
   ];
@@ -106,6 +107,27 @@
         '<p class="big-num">' + fmin + ' min <span class="muted-inline">- ' + fm.length + " session" + (fm.length === 1 ? "" : "s") + "</span></p>" +
         '<button class="link-btn" data-action="go-focus">Open focus mode</button></div>';
 
+      const g1 = (n) => Math.round(n * 10) / 10;
+      const gsubs = (A.state.grades || []).map((sub) => {
+        let earned = 0, w = 0;
+        (sub.cats || []).forEach((c) => {
+          const its = (sub.items || []).filter((i) => i.catId === c.id);
+          if (!its.length) return;
+          const avg = its.reduce((a, i) => a + (Number(i.score) / Math.max(1, Number(i.max) || 100)) * 100, 0) / its.length;
+          earned += avg * (Number(c.weight) || 0) / 100;
+          w += Number(c.weight) || 0;
+        });
+        return { name: sub.subject, cur: w > 0 ? earned : null };
+      });
+      const gdone = gsubs.filter((s) => s.cur !== null);
+      const goverall = gdone.length ? gdone.reduce((a, s) => a + s.cur, 0) / gdone.length : null;
+      parts.gradesHome = '<div class="widget card"><h2 class="sec-title">Grades</h2>' +
+        (gsubs.length
+          ? gsubs.map((s) => '<div class="hw-grade"><span class="hw-name">' + A.esc(s.name) + '</span><span class="hw-val">' + (s.cur !== null ? g1(s.cur) + "%" : "-") + '</span><div class="grade-bar"><div class="grade-bar-fill" style="width:' + (s.cur || 0).toFixed(1) + '%"></div></div></div>').join("") +
+            (goverall !== null ? '<p class="big-num" style="margin:8px 0 4px">' + g1(goverall) + '% <span class="muted-inline">average</span></p>' : "") +
+            '<button class="link-btn" data-action="go-grades">Open grades</button>'
+          : '<p class="muted">No subjects yet. Track report-card grades with weighted categories.</p><button class="link-btn" data-action="go-grades">Open grades</button>') + "</div>";
+
       const ins = [];
       if (overdue.length) ins.push(ICONS.flag(12) + " " + overdue.length + " task" + (overdue.length > 1 ? "s are" : " is") + " overdue - rescheduling beats staring at it.");
       if (dueToday.length > 5) ins.push("Heavy day: " + dueToday.length + " tasks due. Moving one or two to tomorrow is smart, not lazy.");
@@ -125,7 +147,7 @@
       const zone = (ids) => ids.filter(isVis).sort((a, b) => idx[a] - idx[b]);
       const top = zone(["globe", "stats", "timeline"]);
       const nxt = zone(["next"]);
-      const colL = zone(["routines", "projects"]);
+      const colL = zone(["routines", "projects", "grades-home"]);
       const colR = zone(["focus", "insights"]);
       let homeBody = "";
       if (top.length) homeBody += '<div class="home-top">' + top.map((id) => parts[id]).join("") + "</div>";
@@ -167,7 +189,7 @@
 
   // Home interactions (delegated, set once per nav)
   document.addEventListener("click", (e) => {
-    const b = e.target.closest('[data-action="routine-toggle"],[data-action="go-routines"],[data-action="go-projects"],[data-action="go-focus"],[data-action="focus-suggested"],[data-action="toggle-customize"],[data-action="w-up"],[data-action="w-down"],[data-action="w-vis"]');
+    const b = e.target.closest('[data-action="routine-toggle"],[data-action="go-routines"],[data-action="go-projects"],[data-action="go-focus"],[data-action="go-grades"],[data-action="focus-suggested"],[data-action="toggle-customize"],[data-action="w-up"],[data-action="w-down"],[data-action="w-vis"]');
     if (!b) return;
     const act = b.dataset.action;
 
@@ -183,6 +205,7 @@
     }
     else if (act === "go-routines") A.nav("routines");
     else if (act === "go-projects") A.nav("projects");
+    else if (act === "go-grades") A.nav("grades");
     else if (act === "go-focus") A.nav("focus");
     else if (act === "focus-suggested") {
       A.state.focusTaskId = b.dataset.id;
