@@ -7,9 +7,19 @@
   let taskFilter = { q: "", tab: "all", cat: "", sort: "rank", mode: "list" };
   let subtaskDraft = [];
 
+  // Finished tasks tidy themselves away: 12 hours after completion they leave
+  // the list everywhere (they stay in your data, analytics and backups).
+  const DONE_TTL = 12 * 60 * 60 * 1000;
+  function doneMs(x) {
+    if (x.doneAtMs) return x.doneAtMs;
+    if (x.doneAt) { const d = new Date(x.doneAt + "T23:59:59"); if (!isNaN(d.getTime())) return d.getTime(); }
+    return 0;
+  }
+  function doneStillVisible(x) { return !x.done || (Date.now() - doneMs(x)) < DONE_TTL; }
+
   function filteredTasks() {
     const t = A.todayStr();
-    let list = [...A.state.tasks];
+    let list = [...A.state.tasks].filter(doneStillVisible);
     if (taskFilter.tab === "today") list = list.filter((x) => !x.done && x.due === t);
     else if (taskFilter.tab === "upcoming") list = list.filter((x) => !x.done && x.due && x.due > t);
     else if (taskFilter.tab === "overdue") list = list.filter((x) => !x.done && x.due && x.due < t);
@@ -117,7 +127,8 @@
           (items.length ? items.map((t) => taskRow(t, "board")).join("") : '<p class="muted tiny">Empty</p>') + "</div>";
       }).join("") + "</div>";
     } else {
-      wrap.innerHTML = '<div class="list">' + list.map((t) => taskRow(t, "list")).join("") + "</div>";
+      wrap.innerHTML = (taskFilter.tab === "done" ? '<p class="muted tiny">Finished tasks leave the list 12 hours after completion - they stay counted in Analytics.</p>' : "") +
+        '<div class="list">' + list.map((t) => taskRow(t, "list")).join("") + "</div>";
     }
   }
 
@@ -140,6 +151,8 @@
         "</div>" +
         '<div id="task-list-wrap"></div><div id="task-form-slot"></div>';
       renderTaskList();
+      if (root._ttl) clearInterval(root._ttl);
+      root._ttl = setInterval(() => { if (A.currentView === "tasks") renderTaskList(); }, 60000);
     },
   });
 
@@ -159,10 +172,11 @@
       if (!task) return;
       task.done = !task.done;
       task.doneAt = task.done ? A.todayStr() : null;
+      task.doneAtMs = task.done ? Date.now() : null;
       task.status = task.done ? "done" : "todo";
       let recurred = "";
       if (task.done && task.recurrence && task.recurrence !== "none") {
-        S.tasks.push(A.newTask(Object.assign(clone(task), { id: A.uid(), done: false, doneAt: null, status: "todo", due: A.addDaysStr(task.due || A.todayStr(), task.recurrence === "daily" ? 1 : 7) })));
+        S.tasks.push(A.newTask(Object.assign(clone(task), { id: A.uid(), done: false, doneAt: null, doneAtMs: null, status: "todo", due: A.addDaysStr(task.due || A.todayStr(), task.recurrence === "daily" ? 1 : 7) })));
         recurred = " Next occurrence: " + A.fmtDate(task.due || A.todayStr()) + ".";
       }
       A.save();
@@ -185,6 +199,7 @@
       task.status = next;
       task.done = next === "done";
       task.doneAt = task.done ? A.todayStr() : null;
+      task.doneAtMs = task.done ? Date.now() : null;
       A.save();
       renderTaskList();
     }
