@@ -465,6 +465,7 @@ window.App = (function () {
 
   return {
     get state() { return state; },
+    set state(v) { state = v; },
     save, $, esc, uid, clone,
     todayStr, addDaysStr, weekKey, fmtDate, fmtTime,
     catOf, catIcon, dueLabel, taskRank, newTask,
