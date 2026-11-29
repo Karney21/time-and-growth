@@ -794,3 +794,16 @@ body.sidebar-collapsed #sync-pill-txt { display: none; }
 .grade-need { margin: 0; font-size: 0.78rem; color: var(--muted); }
 .grade-need strong { color: var(--foreground); }
 .grade-add { border-top: 1px dashed var(--border); padding-top: 10px; margin-top: 4px; }
+
+/* grades categories + home grades widget */
+.grade-cats { display: grid; gap: 8px; }
+.grade-cat { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+.grade-cat-head { display: grid; grid-template-columns: 1fr auto auto auto; gap: 10px; align-items: center; font-size: 0.84rem; }
+.grade-cat-head .muted { margin: 0; }
+.grade-items-sm { margin: 6px 0 2px 12px; display: grid; gap: 3px; font-size: 0.78rem; color: var(--muted); }
+.grade-sm-row { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; }
+.hw-grade { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; align-items: center; margin-bottom: 10px; }
+.hw-grade .hw-name { font-size: 0.85rem; }
+.hw-grade .hw-val { font-weight: 800; font-variant-numeric: tabular-nums; }
+.hw-grade .grade-bar { grid-column: 1 / -1; }
+#grades-chart { display: block; }
