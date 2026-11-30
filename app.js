@@ -142,7 +142,7 @@ window.App = (function () {
 
   function save() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
-    catch (e) { toast("Couldn't save — storage may be full or blocked."); }
+    catch (e) { toast("Couldn't save - storage may be full or blocked."); }
     updateBadges();
   }
 
