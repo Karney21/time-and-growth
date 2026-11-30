@@ -163,8 +163,8 @@
     if (q.includes("behind") || q.includes("falling")) {
       const overdue = open.filter((x) => x.due && x.due < t).length;
       return overdue
-        ? "You have " + overdue + " overdue task" + (overdue === 1 ? "" : "s") + ". The usual causes: too many tasks per day, or estimates that are too optimistic. Check Analytics - if your tasks take longer than estimated, padding estimates fixes the spiral. And cutting a task is a decision, not a failure."
-        : "You are not behind on anything with a deadline. If it still feels that way, that is a signal to rest, not to add more.";
+        ? "You have " + overdue + " overdue task" + (overdue === 1 ? "" : "s") + ". The usual causes: too many tasks per day, or estimates that are too optimistic. Check Analytics - if your tasks take longer than estimated, padding estimates fixes the spiral. Cutting a task is allowed too."
+        : "Nothing has a deadline right now. If it still feels like being behind, that is a signal to rest.";
     }
     if (q.includes("help") || q.trim() === "") {
       return "I work only with your real data. Try:\n- \"What is due this week?\"\n- \"What should I prioritize?\"\n- \"Add task practice chords tomorrow for 20 min\"\n- \"How much focus time today?\"\n- \"Why am I falling behind?\"\n- \"Summarize my projects\"";
@@ -179,7 +179,7 @@
     render(root) {
       const msgs = A.state.chat.slice(-30);
       root.innerHTML = '<div class="view-head"><h1 class="view-title">AI Assistant</h1></div>' +
-        '<p class="muted">A local, rule-based assistant. It reads your real tasks, events, and sessions - no accounts, no external APIs, no invented answers. Destructive actions always ask first.</p>' +
+        '<p class="muted">A local, rule-based assistant. It reads your real tasks, events, and sessions and answers only from them, with no external APIs. Destructive actions always ask first.</p>' +
         '<div class="card chat-card"><div class="chat-log" id="chat-log" aria-live="polite">' +
         (msgs.length ? msgs.map((m) => '<div class="chat-msg ' + m.role + '"><div class="bubble">' + A.esc(m.content).replace(/\n/g, "<br>") + '</div><div class="chat-ts">' + new Date(m.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + "</div></div>").join("")
           : '<div class="chat-msg assistant"><div class="bubble">Hi. I can see your tasks, events, and focus history - ask me anything about them, or say "help".</div></div>') +
