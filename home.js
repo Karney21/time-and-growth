@@ -133,7 +133,7 @@
       if (dueToday.length > 5) ins.push("Heavy day: " + dueToday.length + " tasks due. Moving one or two to tomorrow is smart, not lazy.");
       if (fm >= 50) ins.push("You logged " + fmin + " focus minutes today - that compounds.");
       if (!open.length) ins.push("Inbox zero. A walk, a song, or an early night all count as wins.");
-      if (!ins.length) ins.push("Steady day. Your next task is picked above - small starts count.");
+      if (!ins.length) ins.push("Steady day. Your next task is picked above - a ten-minute start is enough.");
       parts.insights = '<div class="widget card"><h2 class="sec-title">Insights</h2><ul class="insights">' +
         ins.map((i) => "<li>" + i + "</li>").join("") + "</ul>" +
         '<p class="muted tiny">Computed from your real data - nothing invented.</p></div>';
