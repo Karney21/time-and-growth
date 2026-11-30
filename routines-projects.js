@@ -42,7 +42,7 @@
       const missed = todays.filter((r) => !(r.history && r.history[t])).length;
       root.innerHTML = '<div class="view-head"><h1 class="view-title">Routines</h1>' +
         '<button class="btn btn-blue" data-action="r-new">' + ICONS.plus(13) + " New routine</button></div>" +
-        '<p class="muted">Missed days are information, not failure. Pick up wherever it makes sense.</p>' +
+        '<p class="muted">A missed day is information. Pick up wherever it makes sense.</p>' +
         (todays.length ? '<div class="banner card"><p>' + todows(todays, t) + "</p></div>" : "") +
         '<div class="list" id="routines-list">' +
         (A.state.routines.length ? A.state.routines.map((r) => routineRow(r)).join("") : "") + "</div>" +
@@ -89,7 +89,7 @@
       r.history = r.history || {};
       const t = A.todayStr();
       if (r.history[t]) delete r.history[t];
-      else { r.history[t] = true; A.toast("Logged. Consistency is built gently."); }
+      else { r.history[t] = true; A.toast("Logged for today."); }
       A.save();
       A.nav("routines");
     }
@@ -142,7 +142,7 @@
       if (!title) return;
       A.state.routines.push({ id: A.uid(), title, category: A.$("rf-cat").value, days: [...routineDaysSel], time: A.$("rf-time").value || null, history: {}, createdAt: Date.now() });
       A.save();
-      A.toast("Routine created. Small and repeatable wins.");
+      A.toast("Routine created.");
       A.nav("routines");
     }
     if (e.target.id === "goal-form") {
@@ -192,7 +192,7 @@
             '<div class="ms-add"><input id="ms-input-' + p.id + '" type="text" maxlength="80" placeholder="Add milestone..." aria-label="New milestone"><button class="mini-btn" data-action="ms-add" data-id="' + p.id + '">Add</button></div></div>' +
             '<div class="form-actions"><button class="mini-btn" data-action="p-status" data-id="' + p.id + '">Cycle status</button>' +
             '<button class="mini-btn" data-action="p-del" data-id="' + p.id + '">Delete</button></div></div>';
-        }).join("") + "</div>" : '<div class="empty card"><p>No projects yet. A project is just a goal with steps - make one when something matters for a while.</p></div>') +
+        }).join("") + "</div>" : '<div class="empty card"><p>No projects yet. A project is a goal with steps - make one when something matters for a while.</p></div>') +
         '<h2 class="sec-title" style="margin-top:18px">Weekly goals</h2>' +
         '<p class="muted">Fresh start every Monday. No streaks, no guilt.</p>' +
         (A.state.goals.length ? '<div class="list">' + A.state.goals.map((g) => {
