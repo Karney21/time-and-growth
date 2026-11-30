@@ -66,7 +66,7 @@
         '<div class="field-row"><input id="set-qs" type="time" class="form-input slim" value="' + p.quietStart + '" aria-label="Quiet start"><input id="set-qe" type="time" class="form-input slim" value="' + p.quietEnd + '" aria-label="Quiet end"></div>' +
         "</div>" +
         '<div class="card"><h2 class="sec-title">Your data</h2>' +
-        '<p class="muted">Everything lives in this browser only. Export creates a backup file; import restores it.</p>' +
+        '<p class="muted">Your data lives in this browser. Export creates a backup file; import restores it.</p>' +
         '<div class="form-actions"><button class="btn btn-ghost" data-action="set-export">' + ICONS.download(13) + ' Export</button>' +
         '<label class="btn btn-ghost file-btn">' + ICONS.upload(13) + ' Import<input type="file" id="set-import" accept="application/json" hidden></label>' +
         '<button class="btn btn-ghost danger" data-action="set-clear">' + ICONS.trash(13) + " Erase all</button></div>" +
@@ -180,7 +180,7 @@
         "<li><strong>" + A.state.routines.length + "</strong> routines, <strong>" + A.state.projects.length + "</strong> projects</li>" +
         "</ul><p class=\"muted tiny\">Rest, hobbies, and people count as a life well planned too.</p></div>" +
         '<div class="card"><h2 class="sec-title">Privacy</h2>' +
-        "<p class=\"muted\">All data stays in this browser's storage. No accounts, no servers you do not control, no tracking, no third parties. The assistant runs entirely offline on your own numbers.</p></div></div>";
+        "<p class=\"muted\">Your data stays in this browser's storage. If you turn on sync, the sync server stores only encrypted bytes it cannot read, and the assistant runs offline on your own numbers.</p></div></div>";
     },
   });
 
