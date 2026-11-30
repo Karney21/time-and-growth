@@ -207,10 +207,10 @@
     const res = await fetch(apiUrl("/api/sync?key=" + encodeURIComponent(key)), { cache: "no-store" });
     if (res.status === 404) {
       const text = await res.text();
-      if (text.trim().startsWith("<")) throw new Error("Wrong Server address — that is a website, not the sync API (use the .workers.dev URL).");
+      if (text.trim().startsWith("<")) throw new Error("Wrong Server address - that is a website, not the sync API (use the .workers.dev URL).");
       return { empty: true };
     }
-    if (res.status === 429) throw new Error("Rate limited — wait a minute");
+    if (res.status === 429) throw new Error("Rate limited - wait a minute");
     if (!res.ok) throw new Error("Server said " + res.status);
     return jsonOrExplain(res);
   }
@@ -221,7 +221,7 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (res.status === 429) throw new Error("Rate limited — wait a minute");
+    if (res.status === 429) throw new Error("Rate limited - wait a minute");
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
       throw new Error(j.error || "Server said " + res.status);
@@ -292,7 +292,7 @@
       lastPushedAt = A.state._updatedAt;
       lastPushOkAt = Date.now();
       refreshPill();
-      status(silent ? "Synced (push) " + new Date().toLocaleTimeString() : "Pushed (" + (e2eeAvailable() ? "encrypted" : "PLAINTEXT — insecure connection") + ").");
+      status(silent ? "Synced (push) " + new Date().toLocaleTimeString() : "Pushed (" + (e2eeAvailable() ? "encrypted" : "PLAINTEXT - insecure connection") + ").");
     } catch (e) {
       status("Push failed: " + e.message, true);
       toastOnce("Push failed: " + e.message);
@@ -406,7 +406,7 @@
         ? "End-to-end encrypted: the server stores ciphertext it cannot read. Your sync key is both the credential and the encryption password."
         : '<strong style="color:var(--yellow)">This site was opened over http, so this device cannot encrypt or decrypt. Other devices that use the https site store encrypted data this device can never read. Open the https site (the GitHub Pages address) on this device, sign in, and sync will work.</strong>') + "</p>" +
       '<div class="field-row">' +
-      '<div class="field grow"><label for="sync-key">Sync key (min 12 chars — treat it like a password)</label>' +
+      '<div class="field grow"><label for="sync-key">Sync key (min 12 chars - treat it like a password)</label>' +
       '<input id="sync-key" type="text" class="form-input" maxlength="64" autocomplete="off" spellcheck="false" value="' + A.esc(p.syncKey || "") + '"></div>' +
       '<button class="mini-btn" data-action="sync-gen" style="margin-top:18px">Generate</button></div>' +
       '<div class="field-row"><div class="field grow"><label for="sync-url">Server address (leave empty on the laptop itself)</label>' +
@@ -426,16 +426,16 @@
       '<p class="muted tiny">Local: <strong>' + (A.state.tasks || []).filter((x) => !x.done).length + " open tasks</strong>, " +
       (A.state.events || []).length + " events, " + (A.state.routines || []).length + " routines, " +
       (A.state.projects || []).length + " projects, " + (A.state.grades || []).length + " grade subjects</p>" +
-      '<p class="muted tiny">Key on this device: <strong>' + (p.syncKey ? p.syncKey.slice(0, 12) + "…" : "none") + "</strong> — it must match exactly on every device. Server: <strong>" + A.esc((p.syncUrl || "same origin as this page").slice(0, 60)) + "</strong></p>" +
+      '<p class="muted tiny">Key on this device: <strong>' + (p.syncKey ? p.syncKey.slice(0, 12) + "…" : "none") + "</strong> - it must match exactly on every device. Server: <strong>" + A.esc((p.syncUrl || "same origin as this page").slice(0, 60)) + "</strong></p>" +
       '<p class="muted tiny" id="sync-test">Self-test checks: server reachable, push works, and this device can actually encrypt and read back its own data.</p>' +
       '<div class="form-actions"><button class="btn btn-ghost" data-action="sync-selftest">Run sync self-test</button></div></div>' +
       '<div class="pairing"><h3 class="sec-title">Sign in on another device with a code</h3>' +
-      '<p class="muted tiny">No typing long keys. This device creates a short code; the other device enters it and inherits this session — key, server, everything.</p>' +
+      '<p class="muted tiny">No typing long keys. This device creates a short code; the other device enters it and inherits this session - key, server, everything.</p>' +
       '<div class="pair-zone">' +
-      '<button class="btn btn-ghost" data-action="pair-create">This device is already signed in — create a code</button>' +
+      '<button class="btn btn-ghost" data-action="pair-create">This device is already signed in - create a code</button>' +
       '<div id="pair-show" hidden><div class="pair-code" id="pair-code-value">------</div>' +
       '<p class="muted tiny" id="pair-countdown">Single use, expires in 10:00.</p></div>' +
-      '<button class="btn btn-ghost" data-action="pair-open">New device — sign in with a code</button>' +
+      '<button class="btn btn-ghost" data-action="pair-open">New device - sign in with a code</button>' +
       '<div id="pair-claim" hidden><div class="field-row"><div class="field grow">' +
       '<label for="pair-input">Pairing code</label>' +
       '<input id="pair-input" type="text" class="form-input" maxlength="8" placeholder="e.g. K7PX2M" autocomplete="off" spellcheck="false" style="text-transform:uppercase"></div>' +
@@ -508,7 +508,7 @@
 
   async function createPairing() {
     const key = A.state.prefs.syncKey;
-    if (!key) { status("Connect this device first — it must hold the session to share.", true); return; }
+    if (!key) { status("Connect this device first - it must hold the session to share.", true); return; }
     const code = genPairCode();
     try {
       await apiPostPair(code, key, A.state.prefs.syncUrl || location.origin);
@@ -543,7 +543,7 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code, key, url }),
     });
-    if (res.status === 429) throw new Error("Rate limited — wait a minute");
+    if (res.status === 429) throw new Error("Rate limited - wait a minute");
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
       throw new Error(j.error || "Server said " + res.status);
@@ -597,7 +597,7 @@
         }
       }
       if (!grant) {
-        st.textContent = "Still not found. If the countdown on the other device is still running, either a letter was mistyped or the code was regenerated — ask for a fresh code and try again.";
+        st.textContent = "Still not found. If the countdown on the other device is still running, either a letter was mistyped or the code was regenerated - ask for a fresh code and try again.";
         st.style.color = "var(--red)";
         return;
       }
@@ -615,7 +615,7 @@
         A.state._updatedAt = 0;
         origSave();
       }
-      st.textContent = "Signed in — pulling your data...";
+      st.textContent = "Signed in - pulling your data...";
       st.style.color = "var(--muted)";
       A.toast("Signed in via pairing code.");
       A.nav("settings");
@@ -675,7 +675,7 @@
         if (j.ok) {
           status("Connected. Payloads will be " + (e2eeAvailable() ? "end-to-end encrypted." : "PLAINTEXT (insecure origin)."));
           showMeta();
-        } else status("Ping odd — check the server.", true);
+        } else status("Ping odd - check the server.", true);
       } catch (err) {
         status("Could not reach the server: " + err.message, true);
       }
@@ -687,7 +687,7 @@
 
     if (act === "sync-rotate") {
       const oldKey = A.state.prefs.syncKey;
-      if (!oldKey) { status("Connect first — nothing to rotate.", true); return; }
+      if (!oldKey) { status("Connect first - nothing to rotate.", true); return; }
       if (!confirm("Rotate to a brand-new key?\n\nData moves to the new key, the old key (and its cloud copy) is erased. Other devices must be updated with the new key.")) return;
       const newKey = genKey();
       try {
@@ -703,7 +703,7 @@
         if (A.$("sync-key")) A.$("sync-key").value = newKey;
         showMeta();
       } catch (err) {
-        status("Rotation failed: " + err.message + " — old key still valid.", true);
+        status("Rotation failed: " + err.message + " - old key still valid.", true);
       }
       return;
     }
@@ -729,7 +729,7 @@
   document.addEventListener("change", (e) => {
     if (e.target.id === "sync-key") {
       const v = e.target.value.trim();
-      if (v && v.length < 12) status("Key too short (min 12) — it would be weak.", true);
+      if (v && v.length < 12) status("Key too short (min 12) - it would be weak.", true);
       else if (v) status("Key looks acceptable. Press Connect.", false);
     }
     if (e.target.id === "sync-url") { A.state.prefs.syncUrl = e.target.value.trim(); A.save(); }
