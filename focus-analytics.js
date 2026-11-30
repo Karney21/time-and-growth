@@ -732,7 +732,7 @@
         "</ul></div>" +
         '<div class="card"><h2 class="sec-title">Patterns worth noticing</h2><ul class="insights">' +
         (s.overdueCount > 3 ? "<li>Several overdue tasks - deadlines may be too tight, or the list is too long. Cutting scope is allowed.</li>" : s.overdueCount > 0 ? "<li>" + s.overdueCount + " overdue - reschedule the important ones, delete the rest without guilt.</li>" : "<li>Nothing overdue. Your deadlines are currently believable.</li>") +
-        (s.focusMin === 0 ? "<li>No focus sessions logged this week - try one 15-minute session to restart the habit.</li>" : s.focusMin < 60 ? "<li>Focus time was light this week (" + s.focusMin + " min). One session a day would double it.</li>" : "<li>" + s.focusMin + " focus minutes is real progress. Protect the habit that made it happen.</li>") +
+        (s.focusMin === 0 ? "<li>No focus sessions logged this week - try one 15-minute session to restart the habit.</li>" : s.focusMin < 60 ? "<li>Focus time was light this week (" + s.focusMin + " min). One session a day would double it.</li>" : "<li>" + s.focusMin + " focus minutes this week - that is real progress.</li>") +
         (s.createdCount > s.doneCount * 2 && s.createdCount > 5 ? "<li>You added more than you finished - the list may be collecting wishes. Prune or schedule.</li>" : "") +
         "</ul></div></div>" +
         '<div class="card"><h2 class="sec-title">Your notes on this week</h2>' +
