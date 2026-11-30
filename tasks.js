@@ -116,7 +116,7 @@
     if (!wrap) return;
     const list = filteredTasks();
     if (!list.length) {
-      wrap.innerHTML = '<div class="empty card"><svg class="empty-art" viewBox="0 0 64 64" width="56" height="56" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="14" y="22" width="36" height="30" rx="6"/><path d="M14 34h36M24 22v-4a8 8 0 0 1 16 0v4"/></svg><p>Nothing here - that includes nothing overdue. Add a small task or enjoy the calm.</p></div>';
+      wrap.innerHTML = '<div class="empty card"><svg class="empty-art" viewBox="0 0 64 64" width="56" height="56" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="14" y="22" width="36" height="30" rx="6"/><path d="M14 34h36M24 22v-4a8 8 0 0 1 16 0v4"/></svg><p>Nothing here - and nothing overdue. Add a task or rest easy.</p></div>';
       return;
     }
     if (taskFilter.mode === "board") {
