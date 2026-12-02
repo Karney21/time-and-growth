@@ -46,6 +46,13 @@
     A.save();
     window.Globe.boostAll(1);
     A.toast(completed ? "Session complete - " + minutes + " min logged. Take a breather." : "Stopped - " + minutes + " min logged.");
+    // Flowtime: the break is a fraction of how long you focused
+    if (!completed && c.mode === "focus" && c.kind === "flowtime" && minutes >= 1) {
+      const brk = Math.max(3, Math.round(minutes / 5));
+      A.state.focusCurrent = { mode: "break", target: brk * 60000, startedAt: Date.now(), accum: 0, running: true, taskId: null, cycleCount: c.cycleCount || 0, kind: "flowtime" };
+      A.save();
+      A.toast("Flowtime: " + minutes + " min focused - " + brk + " min break started.");
+    }
     renderFocus();
   }
 
@@ -58,6 +65,36 @@
     }
   }
 
+  // End-of-session chime: three sine partials with a fast attack and a bell-like
+  // decay. Respects the soundscape volume slider; silent-respects volume 0.
+  let dingCtx = null;
+  function playDing() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      dingCtx = dingCtx || new AC();
+      if (dingCtx.state === "suspended") dingCtx.resume();
+      const v = (typeof A.state.prefs.focusVolume === "number" ? A.state.prefs.focusVolume : 60) / 100;
+      if (v <= 0) return;
+      const t0 = dingCtx.currentTime;
+      const master = dingCtx.createGain();
+      master.gain.value = Math.pow(v, 1.2) * 0.9;
+      master.connect(dingCtx.destination);
+      [880, 1320, 1760].forEach((f, i) => {
+        const osc = dingCtx.createOscillator();
+        osc.type = "sine";
+        osc.frequency.value = f;
+        const g = dingCtx.createGain();
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(0.3 / (i + 1), t0 + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.9 - i * 0.18);
+        osc.connect(g).connect(master);
+        osc.start(t0);
+        osc.stop(t0 + 1.1);
+      });
+    } catch (e) { /* audio unavailable - the notification still fires */ }
+  }
+
   function tick() {
     const c = A.state.focusCurrent;
     if (!c || !c.running) return;
@@ -65,6 +102,7 @@
     if (c.target && rem <= 0) {
       if (c.mode === "focus") {
         c.cycleCount = (c.cycleCount || 0) + 1;
+        playDing();
         stopLog(true);
         A.pushNotification("Focus session complete. Break time.", "focus", null);
         // auto-start break
@@ -74,6 +112,7 @@
         A.toast("Break started - " + brk + " min. Stand up, look far away.");
         window.Globe.boostAll(1);
       } else {
+        playDing();
         stopLog(true);
         A.toast("Break over. Ready when you are.");
       }
@@ -466,7 +505,9 @@
         '<div class="field"><label for="sound-vol">Volume</label><input id="sound-vol" type="range" min="0" max="100" step="1" value="' + soundVol + '" style="margin-top:18px"></div>' +
         "</div></div>" +
         '<div class="card focus-side"><h2 class="sec-title">Session setup</h2>' +
-        '<div class="field"><label for="ff-mode">Type</label><select id="ff-mode" data-action="f-mode"><option value="pomodoro">Pomodoro (focus + breaks)</option><option value="custom">Custom timer</option><option value="stopwatch">Stopwatch</option></select></div>' +
+        '<div class="field"><label for="ff-mode">Study method</label><select id="ff-mode" data-action="f-mode">' +
+        [["pomodoro", "Pomodoro - 25 min focus, 5 break"], ["52-17", "52/17 rule - 52 focus, 17 break"], ["ultradian", "Ultradian - 90 focus, 20 break"], ["flowtime", "Flowtime - focus until you stop, break scales"], ["custom", "Custom timer"], ["stopwatch", "Stopwatch"]].map(([v, l]) =>
+          '<option value="' + v + '"' + ((A.state.prefs.studyMethod || "pomodoro") === v ? " selected" : "") + ">" + l + "</option>").join("") + "</select></div>" +
         '<div class="field-row"><div class="field"><label for="ff-min">Focus minutes</label><input id="ff-min" type="number" min="5" max="120" step="5" value="' + A.state.prefs.focusMinutes + '"></div>' +
         '<div class="field"><label for="ff-task">Linked task</label><select id="ff-task"><option value="">Just focusing</option>' +
         open.map((x) => '<option value="' + x.id + '"' + (A.state.focusTaskId === x.id ? " selected" : "") + ">" + A.esc(x.title) + "</option>").join("") + "</select></div></div>" +
@@ -533,6 +574,17 @@
   });
 
   document.addEventListener("change", (e) => {
+    if (e.target.id === "ff-mode") {
+      // study-method presets fill the session numbers; everything stays editable
+      const m = e.target.value;
+      const p = A.state.prefs;
+      p.studyMethod = m;
+      const set = (f, brk, lb, ev) => { p.focusMinutes = f; p.breakMinutes = brk; p.longBreakMinutes = lb; p.longBreakEvery = ev; };
+      if (m === "pomodoro") { set(25, 5, 15, 4); if (A.$("ff-min")) A.$("ff-min").value = 25; }
+      else if (m === "52-17") { set(52, 17, 17, 99); if (A.$("ff-min")) A.$("ff-min").value = 52; }
+      else if (m === "ultradian") { set(90, 20, 20, 99); if (A.$("ff-min")) A.$("ff-min").value = 90; }
+      A.save();
+    }
     if (e.target.id === "ff-min") {
       A.state.prefs.focusMinutes = Math.min(120, Math.max(5, parseInt(e.target.value, 10) || 25));
       A.save();
@@ -560,13 +612,14 @@
 
   function beginSession() {
     const mode = A.$("ff-mode").value;
+    A.state.prefs.studyMethod = mode;
     const mins = Math.min(120, Math.max(5, parseInt(A.$("ff-min").value, 10) || A.state.prefs.focusMinutes));
     A.state.prefs.focusMinutes = mins;
     A.state.focusTaskId = A.$("ff-task").value || null;
-    if (mode === "stopwatch") {
-      A.state.focusCurrent = { mode: "focus", target: 0, startedAt: Date.now(), accum: 0, running: true, taskId: A.state.focusTaskId, cycleCount: 0 };
+    if (mode === "stopwatch" || mode === "flowtime") {
+      A.state.focusCurrent = { mode: "focus", target: 0, startedAt: Date.now(), accum: 0, running: true, taskId: A.state.focusTaskId, cycleCount: 0, kind: mode };
     } else {
-      A.state.focusCurrent = { mode: "focus", target: mins * 60000, startedAt: Date.now(), accum: 0, running: true, taskId: A.state.focusTaskId, cycleCount: 0 };
+      A.state.focusCurrent = { mode: "focus", target: mins * 60000, startedAt: Date.now(), accum: 0, running: true, taskId: A.state.focusTaskId, cycleCount: 0, kind: mode };
     }
     A.save();
     askNotifyPermission();
